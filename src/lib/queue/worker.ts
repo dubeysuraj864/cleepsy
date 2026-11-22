@@ -68,7 +68,7 @@ export function startWorker() {
   globalState.shortbayWorker = true
   void (async () => {
     await prepareDatabase()
-    const recovered = await recoverStaleJobs(prisma)
+    const recovered = await recoverStaleJobs(prisma, new Date(), true)
     if (recovered.requeued || recovered.failed) log("info", "recovered jobs after startup", recovered)
     setInterval(() => {
       void tick().catch((error) => log("error", "worker tick failed", { message: String(error) }))
