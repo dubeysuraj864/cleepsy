@@ -3,7 +3,16 @@ import { describe, expect, it } from "vitest"
 import { buildAudioExtractArgs, buildRenderArgs, computeCoverCrop, resolveEncoder } from "../src/lib/ffmpeg/commands"
 import { parseCrop, parseRmsDb, parseSceneTimes } from "../src/lib/ffmpeg/signals"
 import { assTime, buildAss, chunkCaptionWords, wordsForClip } from "../src/lib/subtitles/ass"
-import { buildYtDlpArgs } from "../src/lib/import/ytdlp"
+import {
+  buildFormatSelector,
+  buildLiveStatusArgs,
+  buildYtDlpArgs,
+  bytesNeededForDownload,
+  downloadFailureMessage,
+  heightFitsDisk,
+  parseProbeOutput,
+  stripImpersonate,
+} from "../src/lib/import/ytdlp"
 import type { Segment } from "../src/lib/highlights/types"
 
 describe("ffmpeg command builder", () => {
@@ -84,7 +93,25 @@ describe("yt-dlp args", () => {
   it("never asks for browser cookies or unplayable formats", () => {
     const args = buildYtDlpArgs("https://www.youtube.com/watch?v=abc", "/tmp/out.mp4")
     expect(args).toContain("--no-playlist")
+    expect(args).toContain("--impersonate")
+    expect(args).toContain("chrome")
+    expect(args.join(" ")).toContain("height<=1080")
     expect(args.join(" ")).not.toMatch(/cookies|unplayable/i)
+    expect(buildLiveStatusArgs("https://youtu.be/abc")).toContain("--impersonate")
+    expect(stripImpersonate(args).join(" ")).not.toMatch(/impersonate|chrome/)
+  })
+
+  it("caps format height and estimates disk headroom", () => {
+    expect(buildFormatSelector(360)).toContain("height<=360")
+    expect(bytesNeededForDownload(5 * 1024 ** 3)).toBe(15 * 1024 ** 3)
+    expect(heightFitsDisk(5 * 1024 ** 3, 21 * 1024 ** 3)).toBe(true)
+    expect(heightFitsDisk(31 * 1024 ** 3, 21 * 1024 ** 3)).toBe(false)
+    const probe = parseProbeOutput(
+      "GTA 6 Walkthrough\tnot_live\t104381\t360\t5582425356\n",
+    )
+    expect(probe).toMatchObject({ liveStatus: "not_live", durationSec: 104381, height: 360, filesizeBytes: 5582425356 })
+    expect(downloadFailureMessage("Sign in to confirm you’re not a bot")).toMatch(/bot check/i)
+    expect(downloadFailureMessage()).not.toMatch(/bot check/i)
   })
 })
 

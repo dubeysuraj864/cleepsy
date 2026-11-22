@@ -88,8 +88,9 @@ export async function transcribeWav(input: {
   wav: string
   outputBase: string
   threads: number
+  timeoutMs?: number
 }): Promise<Segment[]> {
-  await runChecked(input.binary, buildWhisperArgs(input), 3 * 60 * 60 * 1000)
+  await runChecked(input.binary, buildWhisperArgs(input), input.timeoutMs ?? 3 * 60 * 60 * 1000)
   const { readFile } = await import("node:fs/promises")
   const raw = await readFile(`${input.outputBase}.json`, "utf8")
   return parseWhisperJson(JSON.parse(raw) as WhisperJson)
