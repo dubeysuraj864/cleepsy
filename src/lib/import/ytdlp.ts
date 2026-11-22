@@ -49,6 +49,31 @@ export function buildYtDlpArgs(url: string, outputPath: string): string[] {
   ]
 }
 
+export function buildLiveStatusArgs(url: string): string[] {
+  return ["--no-playlist", "--skip-download", "--print", "live_status", url]
+}
+
+/** Records a stream that is live right now, from the moment it starts. Stopped with SIGINT after the record window. */
+export function buildLiveRecordArgs(url: string, outputPath: string): string[] {
+  return [
+    "--no-playlist",
+    "--no-part",
+    "--no-progress",
+    "-f",
+    "bv*[height<=1080]+ba/b",
+    "--merge-output-format",
+    "mp4",
+    "-o",
+    outputPath,
+    url,
+  ]
+}
+
+export function liveRecordMinutes(): number {
+  const value = Number(process.env.LIVE_RECORD_MINUTES || "20")
+  return Number.isFinite(value) && value >= 1 && value <= 180 ? value : 20
+}
+
 export function downloadFailureMessage(): string {
   return "Download failed. If this video is private, age-restricted, region-locked, or protected, Shortbay will not bypass that. Upload a file you already have permission to use."
 }

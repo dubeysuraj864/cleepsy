@@ -16,7 +16,7 @@ function append(current: string, chunk: string): string {
 export function runCommand(
   bin: string,
   args: string[],
-  options?: { timeoutMs?: number; cwd?: string },
+  options?: { timeoutMs?: number; cwd?: string; stopAfterMs?: number },
 ): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd: options?.cwd })
@@ -33,6 +33,12 @@ export function runCommand(
             }
           }, options.timeoutMs)
         : null
+    const stopTimer =
+      options?.stopAfterMs && options.stopAfterMs > 0
+        ? setTimeout(() => {
+            child.kill("SIGINT")
+          }, options.stopAfterMs)
+        : null
     child.stdout.on("data", (chunk) => {
       stdout = append(stdout, chunk.toString())
     })
@@ -41,6 +47,7 @@ export function runCommand(
     })
     child.on("error", (error) => {
       if (timer) clearTimeout(timer)
+      if (stopTimer) clearTimeout(stopTimer)
       if (!settled) {
         settled = true
         reject(error)
@@ -48,6 +55,7 @@ export function runCommand(
     })
     child.on("close", (code) => {
       if (timer) clearTimeout(timer)
+      if (stopTimer) clearTimeout(stopTimer)
       if (!settled) {
         settled = true
         resolve({ code: code ?? 1, stdout, stderr })
