@@ -19,8 +19,18 @@ import {
   buildLiveRecordArgs,
   buildLiveStatusArgs,
   buildYtDlpArgs,
+  buildYtDlpProbeArgs,
+  bytesNeededForDownload,
+  diskTooSmallMessage,
   downloadFailureMessage,
+  formatBytesGb,
+  HEIGHT_LADDER,
+  heightFitsDisk,
+  isBotCheckError,
+  isImpersonateUnavailable,
   liveRecordMinutes,
+  parseProbeOutput,
+  stripImpersonate,
 } from "../import/ytdlp"
 import { log } from "../log"
 import { listOllamaModels, ollamaModel } from "../ollama/client"
@@ -53,6 +63,21 @@ function storageFor(settings: { storageDir: string }) {
   return ensureStorage(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR))
 }
 
+async function runYtDlp(
+  args: string[],
+  options?: { timeoutMs?: number; stopAfterMs?: number },
+) {
+  assertSafeYtDlpArgs(args)
+  let result = await runCommand("yt-dlp", args, options)
+  const combined = `${result.stdout}\n${result.stderr}`
+  if (result.code !== 0 && isImpersonateUnavailable(combined)) {
+    const fallback = stripImpersonate(args)
+    assertSafeYtDlpArgs(fallback)
+    result = await runCommand("yt-dlp", fallback, options)
+  }
+  return result
+}
+
 export async function runImport(db: PrismaClient, job: Job) {
   const video = await db.sourceVideo.findUnique({ where: { id: job.sourceVideoId || "" } })
   if (!video) throw new PermanentError("Source video is gone.")
@@ -64,8 +89,8 @@ export async function runImport(db: PrismaClient, job: Job) {
   const output = path.join(storage.sources, `${video.id}.mp4`)
   let liveStatus = ""
   try {
-    const status = await runCommand("yt-dlp", buildLiveStatusArgs(video.sourceUrl), { timeoutMs: 90_000 })
-    liveStatus = status.stdout.trim().split("\n").pop() || ""
+    const status = await runYtDlp(buildLiveStatusArgs(video.sourceUrl), { timeoutMs: 90_000 })
+    if (status.code === 0) liveStatus = status.stdout.trim().split("\n").pop() || ""
   } catch {
     liveStatus = ""
   }
@@ -73,24 +98,78 @@ export async function runImport(db: PrismaClient, job: Job) {
   if (liveStatus === "is_live") {
     const minutes = liveRecordMinutes()
     await updateJobProgress(db, job.id, 10, `Stream is live: recording the next ${minutes} minutes`)
-    const args = buildLiveRecordArgs(video.sourceUrl, output)
-    assertSafeYtDlpArgs(args)
     await rm(output, { force: true })
-    const result = await runCommand("yt-dlp", args, { stopAfterMs: minutes * 60_000, timeoutMs: minutes * 60_000 + 5 * 60_000 })
+    const result = await runYtDlp(buildLiveRecordArgs(video.sourceUrl, output), {
+      stopAfterMs: minutes * 60_000,
+      timeoutMs: minutes * 60_000 + 5 * 60_000,
+    })
     const size = await stat(output).then((info) => info.size).catch(() => 0)
     if (size < 100_000) {
       log("warn", "live recording failed", { code: result.code, tail: result.stderr.slice(-500) })
-      throw new PermanentError("Could not record this live stream. Try again after the stream ends.")
+      const detail = `${result.stdout}\n${result.stderr}`
+      throw new PermanentError(
+        isBotCheckError(detail)
+          ? downloadFailureMessage(detail)
+          : "Could not record this live stream. Try again after the stream ends.",
+      )
     }
   } else {
-    await updateJobProgress(db, job.id, 10, "Downloading with yt-dlp")
-    const args = buildYtDlpArgs(video.sourceUrl, output)
-    assertSafeYtDlpArgs(args)
+    await updateJobProgress(db, job.id, 8, "Checking video size")
+    let selectedHeight = 0
+    let lastDetail = ""
+    let tooSmallMessage = ""
+    for (const height of HEIGHT_LADDER) {
+      const result = await runYtDlp(buildYtDlpProbeArgs(video.sourceUrl, height), { timeoutMs: 90_000 })
+      const detail = `${result.stdout}\n${result.stderr}`
+      if (result.code !== 0) {
+        lastDetail = detail
+        if (isBotCheckError(detail)) break
+        continue
+      }
+      const probe = parseProbeOutput(result.stdout)
+      if (!probe) {
+        lastDetail = detail
+        continue
+      }
+      if (probe.liveStatus === "is_upcoming") {
+        throw new PermanentError("This stream has not started yet. Try again once it is live or finished.")
+      }
+      if (probe.title && probe.title !== "NA") {
+        await db.sourceVideo.update({ where: { id: video.id }, data: { title: probe.title.slice(0, 200) } })
+      }
+      if (!heightFitsDisk(probe.filesizeBytes, disk.freeBytes)) {
+        tooSmallMessage = diskTooSmallMessage({
+          durationSec: probe.durationSec,
+          neededBytes: bytesNeededForDownload(probe.filesizeBytes),
+          freeBytes: disk.freeBytes,
+          height: probe.height || height,
+        })
+        lastDetail = tooSmallMessage
+        continue
+      }
+      selectedHeight = height
+      const actualHeight = probe.height || height
+      const sizeHint = probe.filesizeBytes > 0 ? ` (~${formatBytesGb(probe.filesizeBytes)} GB)` : ""
+      await updateJobProgress(db, job.id, 10, `Downloading ${actualHeight}p${sizeHint} with yt-dlp`)
+      break
+    }
+    if (!selectedHeight) {
+      throw new PermanentError(tooSmallMessage || downloadFailureMessage(lastDetail))
+    }
     try {
-      await runChecked("yt-dlp", args, 6 * 60 * 60 * 1000)
+      const result = await runYtDlp(buildYtDlpArgs(video.sourceUrl, output, selectedHeight), {
+        timeoutMs: 6 * 60 * 60 * 1000,
+      })
+      if (result.code !== 0) {
+        const detail = `${result.stdout}\n${result.stderr}`
+        log("warn", "yt-dlp failed", { message: detail.slice(-500) })
+        throw new PermanentError(downloadFailureMessage(detail))
+      }
     } catch (error) {
-      log("warn", "yt-dlp failed", { message: error instanceof Error ? error.message : String(error) })
-      throw new PermanentError(downloadFailureMessage())
+      if (error instanceof PermanentError) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      log("warn", "yt-dlp failed", { message })
+      throw new PermanentError(downloadFailureMessage(message))
     }
   }
   await db.sourceVideo.update({ where: { id: video.id }, data: { localPath: output, status: "imported", error: "" } })
@@ -124,18 +203,27 @@ export async function runProcess(db: PrismaClient, job: Job) {
   await updateJobProgress(db, job.id, 18, "Extracting 16 kHz mono audio")
   const wav = path.join(storage.tmp, `${video.id}.wav`)
   const jsonBase = path.join(storage.tmp, `${video.id}-whisper`)
-  await runChecked("ffmpeg", buildAudioExtractArgs(video.localPath, wav), 6 * 60 * 60 * 1000)
+  const extractTimeoutMs = Math.min(
+    12 * 60 * 60 * 1000,
+    Math.max(6 * 60 * 60 * 1000, Math.ceil(info.durationSec * 1000) + 30 * 60 * 1000),
+  )
+  await runChecked("ffmpeg", buildAudioExtractArgs(video.localPath, wav), extractTimeoutMs)
   await updateJobProgress(db, job.id, 35, "Transcribing with whisper.cpp")
   const binary = resolveWhisperBinary(settings.whisperBinaryPath)
   const model = resolveWhisperModel(settings.whisperModelPath)
   let segments: Segment[]
   try {
+    const whisperTimeoutMs = Math.min(
+      16 * 60 * 60 * 1000,
+      Math.max(3 * 60 * 60 * 1000, Math.ceil(info.durationSec * 1500) + 30 * 60 * 1000),
+    )
     segments = await transcribeWav({
       binary,
       model,
       wav,
       outputBase: jsonBase,
       threads: settings.whisperThreads,
+      timeoutMs: whisperTimeoutMs,
     })
   } finally {
     await rm(wav, { force: true })
