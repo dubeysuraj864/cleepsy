@@ -1,0 +1,162 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// Single-row local preferences. Secrets are encrypted before they land here.
+model AppSetting {
+  id                          String    @id @default("default")
+  ollamaModel                 String    @default("llama3.2:3b")
+  ollamaBaseUrl               String    @default("http://127.0.0.1:11434")
+  whisperModelPath            String    @default("")
+  whisperBinaryPath           String    @default("")
+  whisperThreads              Int       @default(4)
+  ffmpegCrf                   Int       @default(23)
+  ffmpegPreset                String    @default("veryfast")
+  videoEncoder                String    @default("auto")
+  cropMode                    String    @default("blur")
+  maxFfmpegConcurrency        Int       @default(1)
+  storageDir                  String    @default("")
+  deleteSourcesAfterSuccess   Boolean   @default(false)
+  diskWarnThresholdGb         Int       @default(10)
+  clipsPerVideo               Int       @default(5)
+  minDurationSec              Int       @default(20)
+  maxDurationSec              Int       @default(45)
+  subtitlesEnabled            Boolean   @default(true)
+  autoMetadata                Boolean   @default(true)
+  publishFrequency            String    @default("manual")
+  scheduleTime                String    @default("18:00")
+  defaultPrivacy              String    @default("private")
+  manualReview                Boolean   @default(true)
+  allowUnattendedPublic       Boolean   @default(false)
+  unattendedPublicConfirmedAt DateTime?
+  hasConfirmedFirstPublic     Boolean   @default(false)
+  googleClientId              String    @default("")
+  googleClientSecretEnc       String    @default("")
+  youtubeChannelId            String    @default("")
+  youtubeChannelTitle         String    @default("")
+  youtubeCategoryId           String    @default("20")
+  quotaUnitsUsed              Int       @default(0)
+  quotaDay                    String    @default("")
+  quotaLimit                  Int       @default(10000)
+  lastAutoPublishDay          String    @default("")
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+}
+
+model OauthToken {
+  id              String   @id @default("default")
+  accessTokenEnc  String
+  refreshTokenEnc String   @default("")
+  expiryEpochMs   String   @default("0")
+  scope           String   @default("")
+  tokenType       String   @default("Bearer")
+  updatedAt       DateTime @updatedAt
+}
+
+model SourceVideo {
+  id                    String      @id @default(cuid())
+  title                 String      @default("Untitled")
+  sourceType            String
+  sourceUrl             String      @default("")
+  localPath             String
+  durationSec           Float       @default(0)
+  width                 Int         @default(0)
+  height                Int         @default(0)
+  permissionConfirmed   Boolean
+  permissionText        String
+  permissionConfirmedAt DateTime
+  status                String      @default("imported")
+  error                 String      @default("")
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+  clips                 Clip[]
+  jobs                  Job[]
+  transcript            Transcript?
+}
+
+model Transcript {
+  id            String      @id @default(cuid())
+  sourceVideoId String      @unique
+  sourceVideo   SourceVideo @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  segmentsJson  String
+  text          String      @default("")
+  engine        String      @default("whisper.cpp")
+  createdAt     DateTime    @default(now())
+}
+
+model Clip {
+  id            String      @id @default(cuid())
+  sourceVideoId String
+  sourceVideo   SourceVideo @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  startSec      Float
+  endSec        Float
+  title         String
+  description   String      @default("")
+  hashtagsJson  String      @default("[]")
+  confidence    Float       @default(0)
+  scoreJson     String      @default("{}")
+  reason        String      @default("")
+  engine        String      @default("ollama")
+  outputPath    String      @default("")
+  status        String      @default("candidate")
+  error         String      @default("")
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  uploads       Upload[]
+  jobs          Job[]
+
+  @@index([sourceVideoId])
+  @@index([status])
+}
+
+model Job {
+  id            String       @id @default(cuid())
+  type          String
+  status        String       @default("pending")
+  payloadJson   String       @default("{}")
+  resultJson    String       @default("")
+  error         String       @default("")
+  progress      Int          @default(0)
+  message       String       @default("")
+  attempts      Int          @default(0)
+  maxAttempts   Int          @default(3)
+  nextRunAt     DateTime     @default(now())
+  lockedAt      DateTime?
+  lockToken     String       @default("")
+  sourceVideoId String?
+  sourceVideo   SourceVideo? @relation(fields: [sourceVideoId], references: [id], onDelete: Cascade)
+  clipId        String?
+  clip          Clip?        @relation(fields: [clipId], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([status, nextRunAt])
+  @@index([sourceVideoId])
+}
+
+model Upload {
+  id             String    @id @default(cuid())
+  clipId         String
+  clip           Clip      @relation(fields: [clipId], references: [id], onDelete: Cascade)
+  idempotencyKey String    @unique
+  youtubeVideoId String    @default("")
+  privacy        String
+  title          String
+  description    String    @default("")
+  tagsJson       String    @default("[]")
+  scheduledAt    DateTime?
+  publishAt      DateTime?
+  status         String    @default("pending")
+  error          String    @default("")
+  quotaUnits     Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([clipId])
+  @@index([status, scheduledAt])
+}

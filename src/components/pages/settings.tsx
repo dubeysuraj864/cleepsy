@@ -1,0 +1,225 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { toast } from "sonner"
+
+import { api } from "@/components/format"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
+
+type Settings = Record<string, string | number | boolean | null>
+
+export function SettingsPage() {
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [models, setModels] = useState<string[]>([])
+  const [modelNote, setModelNote] = useState("")
+  const [secret, setSecret] = useState("")
+  const [confirmPublic, setConfirmPublic] = useState(false)
+  const [error, setError] = useState("")
+
+  async function load() {
+    try {
+      const body = await api<{ settings: Settings }>("/api/settings")
+      setSettings(body.settings)
+      const listed = await api<{ models: string[]; error?: string }>("/api/ollama/models")
+      setModels(listed.models)
+      setModelNote(listed.error || "")
+      setError("")
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load settings")
+    }
+  }
+
+  useEffect(() => {
+    const kick = setTimeout(() => void load(), 0)
+    return () => clearTimeout(kick)
+  }, [])
+
+  function set<K extends string>(key: K, value: Settings[K]) {
+    setSettings((current) => (current ? { ...current, [key]: value } : current))
+  }
+
+  async function save(extra?: Record<string, unknown>) {
+    if (!settings) return
+    try {
+      const body = await api<{ settings: Settings }>("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ ...settings, googleClientSecret: secret, ...extra }),
+      })
+      setSettings(body.settings)
+      setSecret("")
+      toast.success("Settings saved")
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Save failed")
+    }
+  }
+
+  if (error && !settings) return <p className="text-destructive">{error}</p>
+  if (!settings) return <p className="text-muted-foreground">Loading settings…</p>
+
+  return (
+    <div className="space-y-5">
+      <header>
+        <h1 className="text-4xl" style={{ fontFamily: "var(--font-display)" }}>Settings</h1>
+        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+          Defaults keep review on and privacy private. Unattended public posting stays off until you confirm it here.
+        </p>
+      </header>
+      <Card>
+        <CardHeader>
+          <CardTitle>Models</CardTitle>
+          <CardDescription>{modelNote || "Ollama models reported by the local daemon."}</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm">
+            Ollama model
+            <Select value={String(settings.ollamaModel)} onValueChange={(value) => set("ollamaModel", value || "")}>
+              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {[String(settings.ollamaModel), ...models.filter((model) => model !== settings.ollamaModel)].map((model) => (
+                  <SelectItem key={model} value={model}>{model}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <Field label="Ollama URL" value={String(settings.ollamaBaseUrl)} onChange={(value) => set("ollamaBaseUrl", value)} />
+          <Field label="Whisper binary" value={String(settings.whisperBinaryPath)} onChange={(value) => set("whisperBinaryPath", value)} />
+          <Field label="Whisper model file" value={String(settings.whisperModelPath)} onChange={(value) => set("whisperModelPath", value)} />
+          <Field label="Whisper threads" type="number" value={String(settings.whisperThreads)} onChange={(value) => set("whisperThreads", Number(value))} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Picture and length</CardTitle>
+          <CardDescription>Blurred background is the default for horizontal gameplay. FFmpeg runs one encode at a time.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <Choice label="Crop" value={String(settings.cropMode)} options={["blur", "center", "smart"]} onChange={(value) => set("cropMode", value)} />
+          <Choice label="Encoder" value={String(settings.videoEncoder)} options={["auto", "libx264", "h264_videotoolbox"]} onChange={(value) => set("videoEncoder", value)} />
+          <Field label="CRF" type="number" value={String(settings.ffmpegCrf)} onChange={(value) => set("ffmpegCrf", Number(value))} />
+          <Choice label="x264 preset" value={String(settings.ffmpegPreset)} options={["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"]} onChange={(value) => set("ffmpegPreset", value)} />
+          <Field label="Clips per video" type="number" value={String(settings.clipsPerVideo)} onChange={(value) => set("clipsPerVideo", Number(value))} />
+          <Field label="Min seconds" type="number" value={String(settings.minDurationSec)} onChange={(value) => set("minDurationSec", Number(value))} />
+          <Field label="Max seconds" type="number" value={String(settings.maxDurationSec)} onChange={(value) => set("maxDurationSec", Number(value))} />
+          <Toggle label="Burned-in captions" checked={Boolean(settings.subtitlesEnabled)} onChange={(value) => set("subtitlesEnabled", value)} />
+          <Toggle label="Auto title, description, hashtags" checked={Boolean(settings.autoMetadata)} onChange={(value) => set("autoMetadata", value)} />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Storage</CardTitle>
+          <CardDescription>Leave the directory blank to use data/library in this project. Sources stay until you opt in to deletion.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <Field label="Storage directory" value={String(settings.storageDir)} onChange={(value) => set("storageDir", value)} />
+          <Field label="Warn below (GB)" type="number" value={String(settings.diskWarnThresholdGb)} onChange={(value) => set("diskWarnThresholdGb", Number(value))} />
+          <Toggle label="Delete source files after a successful render" checked={Boolean(settings.deleteSourcesAfterSuccess)} onChange={(value) => set("deleteSourcesAfterSuccess", value)} />
+          <div className="flex flex-wrap gap-2 self-end">
+            <Button variant="outline" onClick={async () => {
+              const body = await api<{ tempRemoved: number }>("/api/storage/cleanup", { method: "POST", body: JSON.stringify({}) })
+              toast.success(`Removed ${body.tempRemoved} temp items`)
+            }}>Clean temp files</Button>
+            <Button variant="outline" onClick={async () => {
+              const body = await api<{ rendersRemoved: number }>("/api/storage/cleanup", { method: "POST", body: JSON.stringify({ publishedRenders: true }) })
+              toast.success(`Removed ${body.rendersRemoved} published renders`)
+            }}>Delete published renders</Button>
+          </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>YouTube OAuth</CardTitle>
+          <CardDescription>Client secret is encrypted at rest. Env values win when they are set. Shortbay never asks for your Google password.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <Field label="Client ID" value={String(settings.googleClientId)} onChange={(value) => set("googleClientId", value)} />
+          <label className="space-y-1 text-sm">
+            Client secret {settings.googleClientSecretSet ? "(already stored)" : ""}
+            <Input type="password" value={secret} placeholder={settings.googleClientSecretSet ? "Leave blank to keep" : "Paste secret"} onChange={(event) => setSecret(event.target.value)} autoComplete="off" />
+          </label>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Automation</CardTitle>
+          <CardDescription>Manual review and private privacy are the defaults. A daily run uses the machine clock.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2">
+          <Toggle label="Manual review" checked={Boolean(settings.manualReview)} onChange={(value) => set("manualReview", value)} />
+          <Choice label="Frequency" value={String(settings.publishFrequency)} options={["manual", "daily", "after_approval"]} onChange={(value) => set("publishFrequency", value)} />
+          <Field label="Schedule time" value={String(settings.scheduleTime)} onChange={(value) => set("scheduleTime", value)} />
+          <Choice label="Default privacy" value={String(settings.defaultPrivacy)} options={["private", "unlisted", "public"]} onChange={(value) => set("defaultPrivacy", value)} />
+          <Toggle
+            label="Allow unattended public publishing"
+            checked={Boolean(settings.allowUnattendedPublic)}
+            onChange={(value) => {
+              if (value) setConfirmPublic(true)
+              else set("allowUnattendedPublic", false)
+            }}
+          />
+        </CardContent>
+      </Card>
+      <Button onClick={() => save()}>Save settings</Button>
+      <Dialog open={confirmPublic} onOpenChange={setConfirmPublic}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Allow unattended public uploads?</DialogTitle>
+            <DialogDescription>
+              After the first public upload is confirmed by hand, Shortbay may publish later clips as public without asking again. YouTube can still force them private if the Google app is unverified.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmPublic(false)}>Keep it off</Button>
+            <Button onClick={() => { set("allowUnattendedPublic", true); setConfirmPublic(false); void save({ allowUnattendedPublic: true, confirmUnattendedPublic: true }) }}>
+              Enable it
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function Field({ label, value, onChange, type = "text" }: { label: string; value: string; onChange: (value: string) => void; type?: string }) {
+  return (
+    <label className="space-y-1 text-sm">
+      {label}
+      <Input type={type} value={value} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  )
+}
+
+function Choice({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (value: string) => void }) {
+  return (
+    <label className="space-y-1 text-sm">
+      {label}
+      <Select value={value} onValueChange={(next) => onChange(next || value)}>
+        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </label>
+  )
+}
+
+function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <Label className="justify-between rounded-lg border border-border px-3 py-2">
+      {label}
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </Label>
+  )
+}
