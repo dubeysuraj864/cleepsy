@@ -40,7 +40,7 @@ fi
 
 say "Homebrew packages: node, ffmpeg, yt-dlp, ollama, cmake"
 echo "node runs the app. ffmpeg cuts and encodes. yt-dlp downloads videos you own. ollama runs the local model. cmake builds whisper.cpp."
-brew install node ffmpeg yt-dlp ollama cmake
+brew install node ffmpeg-full yt-dlp ollama cmake
 
 say "whisper.cpp with Metal"
 whisper_dir="$root/vendor/whisper.cpp"
