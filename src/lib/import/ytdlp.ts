@@ -40,7 +40,7 @@ export function buildYtDlpArgs(url: string, outputPath: string): string[] {
     "--no-write-comments",
     "--restrict-filenames",
     "-f",
-    "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+    "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
     "--merge-output-format",
     "mp4",
     "-o",

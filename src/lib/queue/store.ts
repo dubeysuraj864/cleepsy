@@ -118,12 +118,17 @@ export async function failJob(db: PrismaClient, id: string, error: unknown, now 
   })
 }
 
-export async function recoverStaleJobs(db: PrismaClient, now = new Date()) {
+/** startup=true: this process just started, so every running job was orphaned by the previous process. */
+export async function recoverStaleJobs(db: PrismaClient, now = new Date(), startup = false) {
   const running = await db.job.findMany({ where: { status: "running" } })
   let requeued = 0
   let failed = 0
   for (const job of running) {
-    const action = recoveryAction(
+    const action = startup
+      ? job.attempts >= job.maxAttempts
+        ? "fail"
+        : "requeue"
+      : recoveryAction(
       {
         status: job.status,
         lockedAt: job.lockedAt,
