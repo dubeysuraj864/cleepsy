@@ -101,6 +101,12 @@ else
   echo ".env.local already exists. Left it alone."
 fi
 npm install
+# The Prisma CLI only reads .env, but Shortbay keeps settings in .env.local.
+# Export DATABASE_URL from .env.local so migrate finds the database.
+if [ -z "${DATABASE_URL:-}" ]; then
+  DATABASE_URL="$(grep -E '^[[:space:]]*DATABASE_URL=' "$root/.env.local" | tail -n 1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+fi
+export DATABASE_URL="${DATABASE_URL:-file:../data/shortbay.db}"
 npx prisma migrate deploy
 mkdir -p "$root/data/library"
 

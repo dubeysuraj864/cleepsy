@@ -1,3 +1,5 @@
+import { hostnameOf, isHostAllowed, isLocalHostname } from "./auth/hosts"
+
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -23,11 +25,15 @@ export function jsonError(status: number, message: string, extra?: Record<string
   return Response.json({ error: message, ...extra }, { status })
 }
 
+/**
+ * Rejects requests whose Host is not localhost or listed in ALLOWED_HOSTS,
+ * and cross-origin browser requests (the Origin must match the Host).
+ * Name kept for compatibility; it now also accepts allowlisted tunnel hosts.
+ */
 export function assertLocalhost(request: Request) {
-  const host = request.headers.get("host") || ""
-  const hostname = host.replace(/:\d+$/, "")
-  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
-    throw new HttpError(403, "Shortbay only accepts requests on localhost.")
+  const hostname = hostnameOf(request.headers.get("host"))
+  if (!isHostAllowed(hostname, process.env.ALLOWED_HOSTS)) {
+    throw new HttpError(403, "This host is not allowed. Add it to ALLOWED_HOSTS in .env.local.")
   }
   const origin = request.headers.get("origin")
   if (origin) {
@@ -37,7 +43,9 @@ export function assertLocalhost(request: Request) {
     } catch {
       throw new HttpError(403, "Blocked a request with a bad Origin header.")
     }
-    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+    const originHost = parsed.hostname.toLowerCase()
+    const sameHost = originHost === hostname || (isLocalHostname(originHost) && isLocalHostname(hostname))
+    if (!sameHost || !isHostAllowed(originHost, process.env.ALLOWED_HOSTS)) {
       throw new HttpError(403, "Cross-origin requests are blocked.")
     }
   }

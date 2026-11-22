@@ -11,7 +11,9 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "postinstall": "prisma generate",
-    "doctor": "bash scripts/doctor"
+    "doctor": "bash scripts/doctor",
+    "set-password": "node scripts/set-password.mjs",
+    "tunnel": "bash scripts/tunnel.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
