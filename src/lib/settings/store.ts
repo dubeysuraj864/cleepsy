@@ -8,7 +8,14 @@ const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium
 export async function getSettings(db: PrismaClient) {
   const existing = await db.appSetting.findUnique({ where: { id: "default" } })
   if (existing) return existing
-  return db.appSetting.create({ data: { id: "default" } })
+  // Several requests can hit a fresh database at once; upsert avoids the
+  // "Unique constraint failed on the fields: (id)" race on first load.
+  try {
+    return await db.appSetting.upsert({ where: { id: "default" }, create: { id: "default" }, update: {} })
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "P2002") throw error
+    return db.appSetting.findUniqueOrThrow({ where: { id: "default" } })
+  }
 }
 
 function loopbackUrl(value: string): string {

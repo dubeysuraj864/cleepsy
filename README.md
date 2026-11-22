@@ -100,6 +100,44 @@ tests                    vitest
 
 More detail: [docs/google-oauth.md](docs/google-oauth.md) and [docs/troubleshooting.md](docs/troubleshooting.md).
 
+## Remote access via Cloudflare Tunnel
+
+Shortbay listens only on `127.0.0.1`. To open it from your phone or another computer for free, run a Cloudflare quick tunnel (no Cloudflare account needed) in front of a password.
+
+One-time setup:
+
+```bash
+brew install cloudflared
+# in .env.local
+ALLOWED_HOSTS="*.trycloudflare.com"
+npm run set-password      # hidden prompt; writes APP_PASSWORD_HASH and SESSION_SECRET to .env.local
+```
+
+Restart `npm run dev` (or `npm run start`) after setting the password, then:
+
+```bash
+npm run tunnel
+```
+
+It prints a `https://<random>.trycloudflare.com` address. Keep that Terminal window open; Ctrl+C closes the tunnel.
+
+How it is protected:
+
+- `npm run tunnel` refuses to start unless a password is set and the running app answers a tunnel-style request with 401.
+- With `APP_PASSWORD_HASH` set, every page and API route needs a session, except `/login`, the login API, static assets, and the Google OAuth callback (which is protected by its own signed state). Pages redirect to `/login`; APIs return 401.
+- The password is stored only as a scrypt hash. The session is an HMAC-signed, HttpOnly, SameSite=Lax cookie (Secure over https) that lasts 7 days. Running `npm run set-password` again rotates `SESSION_SECRET` and signs every device out.
+- Login attempts are limited to 5 per minute per IP (in memory, reset on restart).
+- Requests on localhost also need the password unless you set `AUTH_LOCAL_BYPASS="true"`. Tunnelled requests never get the bypass.
+- Hosts not in `ALLOWED_HOSTS` get 403, and API calls must come from the same origin as the page.
+
+Things to know:
+
+- The quick-tunnel URL changes every time the tunnel starts. For a fixed address, create a named tunnel on a free Cloudflare account and add its hostname to `ALLOWED_HOSTS`.
+- Anyone with the URL and the password controls the app, including your connected YouTube channel. Use a long passphrase and stop the tunnel when you don't need it.
+- Quick tunnels are meant for testing, have no uptime guarantee, and stop when the Mac sleeps or the window closes.
+- Google OAuth: keep `GOOGLE_REDIRECT_URI` on `http://127.0.0.1:43123/api/youtube/callback` and connect YouTube from the Mac itself. Connecting through the tunnel would need the tunnel URL added as an authorized redirect URI in Google Cloud and in `GOOGLE_REDIRECT_URI`, and it changes on every restart, so connecting locally is simpler. Uploads still work from the tunnel once connected.
+- `npm run dev` over a tunnel works but is slow; `npm run build && npm run start` is faster for remote use.
+
 ## Tests
 
 `npm test` covers highlight JSON and scoring, boundary snapping, the FFmpeg command builder, ASS generation, queue retry and recovery, duplicate-upload prevention, scheduling, and an end-to-end render of a generated test video through real FFmpeg. YouTube itself is mocked. whisper.cpp and Ollama are used when they are installed; otherwise the pipeline test feeds a transcript and a fake model through the same interfaces.
