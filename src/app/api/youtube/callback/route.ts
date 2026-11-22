@@ -46,8 +46,8 @@ export async function GET(request: NextRequest) {
         data: { youtubeChannelId: channel.id, youtubeChannelTitle: channel.title },
       })
     }
-    const response = Response.redirect(new URL("/publishing?connected=1", request.url))
-    response.headers.append("set-cookie", "shortbay_oauth=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax")
-    return response
+    const headers = new Headers({ location: new URL("/publishing?connected=1", request.url).toString() })
+    headers.append("set-cookie", "shortbay_oauth=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax")
+    return new Response(null, { status: 303, headers })
   })
 }
