@@ -7,14 +7,21 @@ import type { Job, PrismaClient } from "@prisma/client"
 
 import { clipMarker } from "../constants"
 import { buildAudioExtractArgs, resolveEncoder, type CropMode } from "../ffmpeg/commands"
-import { runChecked } from "../ffmpeg/exec"
+import { runChecked, runCommand } from "../ffmpeg/exec"
 import { probeFile } from "../ffmpeg/probe"
 import { renderShort } from "../ffmpeg/render"
 import { detectScenes, measureRmsDb } from "../ffmpeg/signals"
 import { detectHighlights } from "../highlights/detect"
 import type { Segment } from "../highlights/types"
 import { PermanentError } from "../http"
-import { assertSafeYtDlpArgs, buildYtDlpArgs, downloadFailureMessage } from "../import/ytdlp"
+import {
+  assertSafeYtDlpArgs,
+  buildLiveRecordArgs,
+  buildLiveStatusArgs,
+  buildYtDlpArgs,
+  downloadFailureMessage,
+  liveRecordMinutes,
+} from "../import/ytdlp"
 import { log } from "../log"
 import { listOllamaModels, ollamaModel } from "../ollama/client"
 import { enqueueJob, updateJobProgress } from "../queue/store"
@@ -54,15 +61,37 @@ export async function runImport(db: PrismaClient, job: Job) {
   const storage = await storageFor(settings)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to download a video.")
-  await updateJobProgress(db, job.id, 10, "Downloading with yt-dlp")
   const output = path.join(storage.sources, `${video.id}.mp4`)
-  const args = buildYtDlpArgs(video.sourceUrl, output)
-  assertSafeYtDlpArgs(args)
+  let liveStatus = ""
   try {
-    await runChecked("yt-dlp", args, 6 * 60 * 60 * 1000)
-  } catch (error) {
-    log("warn", "yt-dlp failed", { message: error instanceof Error ? error.message : String(error) })
-    throw new PermanentError(downloadFailureMessage())
+    const status = await runCommand("yt-dlp", buildLiveStatusArgs(video.sourceUrl), { timeoutMs: 90_000 })
+    liveStatus = status.stdout.trim().split("\n").pop() || ""
+  } catch {
+    liveStatus = ""
+  }
+  if (liveStatus === "is_upcoming") throw new PermanentError("This stream has not started yet. Try again once it is live or finished.")
+  if (liveStatus === "is_live") {
+    const minutes = liveRecordMinutes()
+    await updateJobProgress(db, job.id, 10, `Stream is live: recording the next ${minutes} minutes`)
+    const args = buildLiveRecordArgs(video.sourceUrl, output)
+    assertSafeYtDlpArgs(args)
+    await rm(output, { force: true })
+    const result = await runCommand("yt-dlp", args, { stopAfterMs: minutes * 60_000, timeoutMs: minutes * 60_000 + 5 * 60_000 })
+    const size = await stat(output).then((info) => info.size).catch(() => 0)
+    if (size < 100_000) {
+      log("warn", "live recording failed", { code: result.code, tail: result.stderr.slice(-500) })
+      throw new PermanentError("Could not record this live stream. Try again after the stream ends.")
+    }
+  } else {
+    await updateJobProgress(db, job.id, 10, "Downloading with yt-dlp")
+    const args = buildYtDlpArgs(video.sourceUrl, output)
+    assertSafeYtDlpArgs(args)
+    try {
+      await runChecked("yt-dlp", args, 6 * 60 * 60 * 1000)
+    } catch (error) {
+      log("warn", "yt-dlp failed", { message: error instanceof Error ? error.message : String(error) })
+      throw new PermanentError(downloadFailureMessage())
+    }
   }
   await db.sourceVideo.update({ where: { id: video.id }, data: { localPath: output, status: "imported", error: "" } })
   await enqueueJob(db, { type: "process_video", sourceVideoId: video.id, unique: true })
