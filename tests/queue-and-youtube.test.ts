@@ -136,7 +136,7 @@ describe("upload policy", () => {
 
 describe("duplicate uploads", () => {
   it("skips a second insert for the same file and reuses a video found after a crash", async () => {
-    const { db, close } = await tempDb()
+    const { db, close, user } = await tempDb()
     const calls: string[] = []
     const client = {
       async insertVideo() {
@@ -149,6 +149,7 @@ describe("duplicate uploads", () => {
       },
     }
     const request = {
+      userId: "",
       clipId: "",
       idempotencyKey: clipIdempotencyKey("clip", "abc"),
       filePath: "/tmp/clip.mp4",
@@ -158,7 +159,7 @@ describe("duplicate uploads", () => {
       privacy: "private" as const,
       publishAt: null,
       scheduledAt: null,
-      marker: "shortbay:clip",
+      marker: "cleepsy:clip",
       categoryId: "20",
       quotaLimit: 10000,
       quotaUsed: 0,
@@ -166,18 +167,21 @@ describe("duplicate uploads", () => {
       now: new Date("2026-01-02T12:00:00Z"),
     }
     try {
+      const owner = await user()
+      request.userId = owner.id
       const video = await db.sourceVideo.create({
         data: {
+          userId: owner.id,
           title: "Source",
           sourceType: "upload",
-          localPath: "/tmp/source.mp4",
+          sourceKey: "sources/test/source.mp4",
           permissionConfirmed: true,
           permissionText: "yes",
           permissionConfirmedAt: new Date(),
         },
       })
       const clip = await db.clip.create({
-        data: { sourceVideoId: video.id, startSec: 0, endSec: 10, title: "Finish", outputPath: "/tmp/clip.mp4", status: "approved" },
+        data: { userId: owner.id, sourceVideoId: video.id, startSec: 0, endSec: 10, title: "Finish", outputKey: "clips/test/clip.mp4", status: "approved" },
       })
       request.clipId = clip.id
       const first = await performUpload(db, client, request)

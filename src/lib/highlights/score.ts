@@ -11,8 +11,8 @@ export const SCORE_WEIGHTS = {
   boundary: 0.05,
 } as const
 
-const HOOK_WORDS = /\b(wait|look|no|oh|what|watch|stop|run|go|bro|dude)\b/i
-const PAYOFF_WORDS = /\b(won|win|let's go|lets go|finish|clutch|dead|crash|insane|nice|yes|got him|killed)\b/i
+const HOOK_WORDS = /\b(wait|look|no|oh|what|watch|stop|why|how|secret|truth|mistake|nobody|actually|never|imagine|most)\b/i
+const PAYOFF_WORDS = /\b(won|win|let's go|lets go|finish|clutch|because|therefore|result|exactly|difference|learn|build|matters|changed)\b/i
 
 function textBetween(segments: Segment[], start: number, end: number): string {
   return segments

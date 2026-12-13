@@ -5,9 +5,9 @@ import { snapRange } from "./snap"
 import type { HighlightDraft, Segment } from "./types"
 
 function titleFrom(text: string): string {
-  const sentence = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0] || "Gameplay moment"
+  const sentence = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0] || "Highlighted moment"
   const words = sentence.replace(/[.!?]+$/g, "").split(/\s+/).slice(0, 8).join(" ")
-  return words || "Gameplay moment"
+  return words || "Highlighted moment"
 }
 
 export function heuristicHighlights(

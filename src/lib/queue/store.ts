@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto"
 
 import type { PrismaClient } from "@prisma/client"
 
-import { isPermanentError } from "../http"
+import { HttpError, isPermanentError } from "../http"
 import { log } from "../log"
 import { backoffMs, failureDisposition, recoveryAction } from "./policy"
 
 export type EnqueueInput = {
   type: string
+  /** Owner. Filled in from the video or clip when left out. */
+  userId?: string | null
   payload?: unknown
   sourceVideoId?: string | null
   clipId?: string | null
@@ -28,9 +30,17 @@ export async function enqueueJob(db: PrismaClient, input: EnqueueInput) {
     })
     if (existing) return { job: existing, created: false }
   }
+  let userId = input.userId ?? null
+  if (!userId && input.sourceVideoId) {
+    userId = (await db.sourceVideo.findUnique({ where: { id: input.sourceVideoId }, select: { userId: true } }))?.userId ?? null
+  }
+  if (!userId && input.clipId) {
+    userId = (await db.clip.findUnique({ where: { id: input.clipId }, select: { userId: true } }))?.userId ?? null
+  }
   const job = await db.job.create({
     data: {
       type: input.type,
+      userId,
       payloadJson: JSON.stringify(input.payload ?? {}),
       sourceVideoId: input.sourceVideoId ?? null,
       clipId: input.clipId ?? null,
@@ -167,9 +177,33 @@ export async function recoverStaleJobs(db: PrismaClient, now = new Date(), start
   return { requeued, failed }
 }
 
-export async function hasActiveVideoJob(db: PrismaClient) {
-  const count = await db.job.count({
-    where: { type: { in: ["import_youtube", "process_video"] }, status: { in: ["pending", "running"] } },
+export const VIDEO_BUSY_MESSAGE = "Cleepsy is already working on a video. It processes one at a time."
+
+/** A file upload still streaming in counts as busy; one that crashed stops blocking after this long. */
+const UPLOAD_HOLD_MS = 2 * 60 * 60 * 1000
+
+/** One video at a time per user: a queued or running import/process job, or a file still uploading. */
+export async function hasActiveVideoJob(db: PrismaClient, userId: string, now = new Date()) {
+  const jobs = await db.job.count({
+    where: { userId, type: { in: ["import_youtube", "process_video"] }, status: { in: ["pending", "running"] } },
   })
-  return count > 0
+  if (jobs > 0) return true
+  const uploading = await db.sourceVideo.count({
+    where: { userId, status: "uploading", createdAt: { gte: new Date(now.getTime() - UPLOAD_HOLD_MS) } },
+  })
+  return uploading > 0
+}
+
+/**
+ * Starts a video for a user under a per-user lock. The busy check and the
+ * create run in one transaction, so two quick requests (a double click, two
+ * tabs) can't both pass the check and start two videos.
+ */
+export async function startVideoExclusive<T>(db: PrismaClient, userId: string, create: (tx: PrismaClient) => Promise<T>): Promise<T> {
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`video:${userId}`}))`
+    const client = tx as unknown as PrismaClient
+    if (await hasActiveVideoJob(client, userId)) throw new HttpError(409, VIDEO_BUSY_MESSAGE)
+    return create(client)
+  })
 }

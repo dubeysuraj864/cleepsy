@@ -51,11 +51,11 @@ describe("ffmpeg command builder", () => {
       ...base,
       mode: "center",
       encoder: "libx264",
-      subtitlesPath: "/tmp/shortbay/clip.ass",
+      subtitlesPath: "/tmp/cleepsy/clip.ass",
     })
     const filter = args[args.indexOf("-filter_complex") + 1]
     expect(filter).toContain("crop=1080:1920")
-    expect(filter).toContain("ass='/tmp/shortbay/clip.ass'")
+    expect(filter).toContain("ass='/tmp/cleepsy/clip.ass'")
   })
 
   it("smart-crops around a detected region", () => {

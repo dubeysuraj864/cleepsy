@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdir, rm, stat } from "node:fs/promises"
+import { mkdir, rename, rm, stat } from "node:fs/promises"
 import path from "node:path"
 
 import type { Job, PrismaClient } from "@prisma/client"
@@ -10,6 +10,10 @@ import { buildAudioExtractArgs, resolveEncoder, type CropMode } from "../ffmpeg/
 import { runChecked, runCommand } from "../ffmpeg/exec"
 import { probeFile } from "../ffmpeg/probe"
 import { renderShort } from "../ffmpeg/render"
+import { parseProfile, type Layout } from "../styles/profile"
+import { loadRenderStyle } from "../styles/store"
+
+const LAYOUT_TO_CROP: Record<Layout, CropMode> = { fill: "center", blur: "blur", smart: "smart" }
 import { detectScenes, measureRmsDb } from "../ffmpeg/signals"
 import { detectHighlights } from "../highlights/detect"
 import type { Segment } from "../highlights/types"
@@ -33,9 +37,12 @@ import {
   stripImpersonate,
 } from "../import/ytdlp"
 import { log } from "../log"
-import { listOllamaModels, ollamaModel } from "../ollama/client"
+import { resolveRankingModel } from "../ai/provider"
 import { enqueueJob, updateJobProgress } from "../queue/store"
-import { cleanTemp, diskStatus, ensureStorage, removeIfInside, resolveStorageDir } from "../storage/disk"
+import { assertSourceFits, autoRenderCount, chargeSourceMinutes, reserveReel } from "../billing/plan"
+import { cachePath, clipKey, retentionHours, sourceKey, type BlobStore } from "../storage/blob"
+import { storageContext } from "../storage/context"
+import { cleanTemp, diskStatus } from "../storage/disk"
 import { getSettings } from "../settings/store"
 import { resolveWhisperBinary, resolveWhisperModel, transcribeWav } from "../whisper/whisper"
 import {
@@ -59,8 +66,20 @@ async function sha256File(filePath: string): Promise<string> {
   return hash.digest("hex")
 }
 
-function storageFor(settings: { storageDir: string }) {
-  return ensureStorage(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR))
+/** Where a worker writes a new file for key: straight into place locally, or scratch space before uploading. */
+async function scratchFor(store: BlobStore, key: string, tmpDir: string) {
+  const target = store.localPath(key) ?? path.join(tmpDir, path.basename(key))
+  await mkdir(path.dirname(target), { recursive: true })
+  return target
+}
+
+/** Stores a finished file and, with remote storage, keeps it in the worker cache for the next step. */
+async function commitFile(store: BlobStore, key: string, filePath: string, cacheDir: string) {
+  await store.putFile(key, filePath)
+  if (store.kind !== "local") {
+    await mkdir(cacheDir, { recursive: true })
+    await rename(filePath, cachePath(key, cacheDir)).catch(() => rm(filePath, { force: true }))
+  }
 }
 
 async function runYtDlp(
@@ -82,11 +101,12 @@ export async function runImport(db: PrismaClient, job: Job) {
   const video = await db.sourceVideo.findUnique({ where: { id: job.sourceVideoId || "" } })
   if (!video) throw new PermanentError("Source video is gone.")
   if (!video.permissionConfirmed) throw new PermanentError("Permission was not confirmed.")
-  const settings = await getSettings(db)
-  const storage = await storageFor(settings)
+  const settings = await getSettings(db, video.userId)
+  const { local: storage, store } = await storageContext(db)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to download a video.")
-  const output = path.join(storage.sources, `${video.id}.mp4`)
+  const key = sourceKey(video.userId, video.id)
+  const output = await scratchFor(store, key, storage.tmp)
   let liveStatus = ""
   try {
     const status = await runYtDlp(buildLiveStatusArgs(video.sourceUrl), { timeoutMs: 90_000 })
@@ -97,6 +117,7 @@ export async function runImport(db: PrismaClient, job: Job) {
   if (liveStatus === "is_upcoming") throw new PermanentError("This stream has not started yet. Try again once it is live or finished.")
   if (liveStatus === "is_live") {
     const minutes = liveRecordMinutes()
+    await assertSourceFits(db, video.userId, minutes * 60)
     await updateJobProgress(db, job.id, 10, `Stream is live: recording the next ${minutes} minutes`)
     await rm(output, { force: true })
     const result = await runYtDlp(buildLiveRecordArgs(video.sourceUrl, output), {
@@ -137,6 +158,8 @@ export async function runImport(db: PrismaClient, job: Job) {
       if (probe.title && probe.title !== "NA") {
         await db.sourceVideo.update({ where: { id: video.id }, data: { title: probe.title.slice(0, 200) } })
       }
+      // Refuse before downloading if the plan can't cover this video's length.
+      if (probe.durationSec > 0) await assertSourceFits(db, video.userId, probe.durationSec)
       if (!heightFitsDisk(probe.filesizeBytes, disk.freeBytes)) {
         tooSmallMessage = diskTooSmallMessage({
           durationSec: probe.durationSec,
@@ -172,16 +195,18 @@ export async function runImport(db: PrismaClient, job: Job) {
       throw new PermanentError(downloadFailureMessage(message))
     }
   }
-  await db.sourceVideo.update({ where: { id: video.id }, data: { localPath: output, status: "imported", error: "" } })
+  await updateJobProgress(db, job.id, 95, "Saving the source video")
+  await commitFile(store, key, output, storage.cache)
+  await db.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: key, status: "imported", error: "" } })
   await enqueueJob(db, { type: "process_video", sourceVideoId: video.id, unique: true })
-  return { output }
+  return { sourceKey: key }
 }
 
 export async function runProcess(db: PrismaClient, job: Job) {
   const video = await db.sourceVideo.findUnique({ where: { id: job.sourceVideoId || "" } })
-  if (!video?.localPath) throw new PermanentError("The source file is missing.")
-  const settings = await getSettings(db)
-  const storage = await storageFor(settings)
+  if (!video) throw new PermanentError("Source video is gone.")
+  const settings = await getSettings(db, video.userId)
+  const { local: storage, store } = await storageContext(db)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to process this video.")
   await db.sourceVideo.update({ where: { id: video.id }, data: { status: "processing", error: "" } })
@@ -194,12 +219,29 @@ export async function runProcess(db: PrismaClient, job: Job) {
     await db.sourceVideo.update({ where: { id: video.id }, data: { status: "ready", error: "" } })
     return result
   }
+  // A retry after a restart or crash reuses the transcript an earlier attempt of
+  // this same job already saved, instead of transcribing for minutes again.
+  if (job.attempts > 1) {
+    const saved = await db.transcript.findUnique({ where: { sourceVideoId: video.id } })
+    if (saved && saved.createdAt >= job.createdAt) {
+      await updateJobProgress(db, job.id, 60, "Resuming from the saved transcript")
+      const segments = JSON.parse(saved.segmentsJson) as Segment[]
+      const result = await rankAndStore(db, video.id, segments, video.durationSec, job.id)
+      await db.sourceVideo.update({ where: { id: video.id }, data: { status: "ready", error: "" } })
+      return result
+    }
+  }
+  if (!video.sourceKey) throw new PermanentError("The source file is missing.")
+  await updateJobProgress(db, job.id, 6, "Fetching the source video")
+  const sourcePath = await store.fetchToFile(video.sourceKey, storage.cache)
   await updateJobProgress(db, job.id, 8, "Reading video details")
-  const info = await probeFile(video.localPath)
+  const info = await probeFile(sourcePath)
   await db.sourceVideo.update({
     where: { id: video.id },
     data: { durationSec: info.durationSec, width: info.width, height: info.height },
   })
+  // Charged once per video (retries reuse the row); refunded if processing fails for good.
+  await chargeSourceMinutes(db, video.userId, video.id, info.durationSec)
   await updateJobProgress(db, job.id, 18, "Extracting 16 kHz mono audio")
   const wav = path.join(storage.tmp, `${video.id}.wav`)
   const jsonBase = path.join(storage.tmp, `${video.id}-whisper`)
@@ -207,7 +249,7 @@ export async function runProcess(db: PrismaClient, job: Job) {
     12 * 60 * 60 * 1000,
     Math.max(6 * 60 * 60 * 1000, Math.ceil(info.durationSec * 1000) + 30 * 60 * 1000),
   )
-  await runChecked("ffmpeg", buildAudioExtractArgs(video.localPath, wav), extractTimeoutMs)
+  await runChecked("ffmpeg", buildAudioExtractArgs(sourcePath, wav), extractTimeoutMs)
   await updateJobProgress(db, job.id, 35, "Transcribing with whisper.cpp")
   const binary = resolveWhisperBinary(settings.whisperBinaryPath)
   const model = resolveWhisperModel(settings.whisperModelPath)
@@ -242,6 +284,8 @@ export async function runProcess(db: PrismaClient, job: Job) {
       segmentsJson: JSON.stringify(segments),
       text: segments.map((segment) => segment.text).join(" "),
       engine: "whisper.cpp",
+      // Marks it as this run's transcript, so a retry of this job can reuse it.
+      createdAt: new Date(),
     },
   })
   const result = await rankAndStore(db, video.id, segments, info.durationSec, job.id)
@@ -258,32 +302,39 @@ export async function rankAndStore(
 ) {
   const video = await db.sourceVideo.findUnique({ where: { id: videoId } })
   if (!video) throw new PermanentError("Source video is gone.")
-  const settings = await getSettings(db)
+  const settings = await getSettings(db, video.userId)
   if (jobId) await updateJobProgress(db, jobId, 62, "Ranking moments")
-  let model = null
-  try {
-    await listOllamaModels(settings.ollamaBaseUrl)
-    model = ollamaModel(settings.ollamaBaseUrl, settings.ollamaModel)
-  } catch {
-    model = null
+  // Loudness and scene cuts sharpen the ranking, but need the source file. After
+  // retention removed it, a re-rank works from the transcript alone.
+  let sourcePath = ""
+  if (video.sourceKey) {
+    const { local, store } = await storageContext(db)
+    sourcePath = await store.fetchToFile(video.sourceKey, local.cache).catch(() => "")
   }
+  const model = await resolveRankingModel(settings)
+  // A style sets clip length, what to look for, and how titles read.
+  const style = video.styleId ? await db.style.findUnique({ where: { id: video.styleId } }) : null
+  const profile = style ? parseProfile(style.profileJson) : null
   const detected = await detectHighlights({
     segments,
     durationSec,
-    minDur: settings.minDurationSec,
-    maxDur: settings.maxDurationSec,
+    minDur: profile ? profile.clip.minSec : settings.minDurationSec,
+    maxDur: profile ? profile.clip.maxSec : settings.maxDurationSec,
     count: settings.clipsPerVideo,
+    focus: profile?.brief ? `${profile.brief} (style: ${style?.name})` : undefined,
+    titleStyle: profile?.titleStyle || undefined,
     model,
-    energy: (start, end) => measureRmsDb(video.localPath, start, end),
-    scenes: (start, end) => detectScenes(video.localPath, start, end),
+    energy: sourcePath ? (start, end) => measureRmsDb(sourcePath, start, end) : undefined,
+    scenes: sourcePath ? (start, end) => detectScenes(sourcePath, start, end) : undefined,
   })
   await db.clip.deleteMany({
     where: { sourceVideoId: videoId, status: { in: ["candidate", "ready", "failed"] } },
   })
-  const created = []
+  const created: Array<{ id: string; confidence: number }> = []
   for (const clip of detected.clips) {
     const row = await db.clip.create({
       data: {
+        userId: video.userId,
         sourceVideoId: videoId,
         startSec: clip.start,
         endSec: clip.end,
@@ -297,11 +348,17 @@ export async function rankAndStore(
         status: "candidate",
       },
     })
-    await enqueueJob(db, { type: "render_clip", clipId: row.id, sourceVideoId: videoId, unique: true })
-    created.push(row.id)
+    created.push({ id: row.id, confidence: row.confidence })
   }
   if (jobId) await updateJobProgress(db, jobId, 80, `Queued ${created.length} clips to render`)
-  return { clips: created, notes: detected.notes }
+  // Free plans render only as many reels as they have left (best first); the
+  // rest stay as candidates to pick from after upgrading.
+  const renderCount = await autoRenderCount(db, video.userId, created.length)
+  const ranked = [...created].sort((a, b) => b.confidence - a.confidence)
+  for (const clip of ranked.slice(0, renderCount)) {
+    await enqueueJob(db, { type: "render_clip", clipId: clip.id, sourceVideoId: videoId, unique: true })
+  }
+  return { clips: created.map((clip) => clip.id), rendering: renderCount, notes: detected.notes }
 }
 
 export async function runRender(db: PrismaClient, job: Job) {
@@ -310,64 +367,94 @@ export async function runRender(db: PrismaClient, job: Job) {
     include: { sourceVideo: { include: { transcript: true } } },
   })
   if (!clip) throw new PermanentError("Clip is gone.")
-  const settings = await getSettings(db)
-  const storage = await storageFor(settings)
+  const settings = await getSettings(db, clip.userId)
+  const { local: storage, store } = await storageContext(db)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to render this clip.")
+  if (!clip.sourceVideo.sourceKey) {
+    throw new PermanentError("The source video was removed after processing. Import it again to cut this clip.")
+  }
   await db.clip.update({ where: { id: clip.id }, data: { status: "rendering", error: "" } })
   await updateJobProgress(db, job.id, 20, "Rendering 1080x1920")
   const segments = clip.sourceVideo.transcript
     ? (JSON.parse(clip.sourceVideo.transcript.segmentsJson) as Segment[])
     : []
-  const outputPath = path.join(storage.clips, `${clip.id}.mp4`)
+  await reserveReel(db, clip.userId, clip.id)
+  const sourcePath = await store.fetchToFile(clip.sourceVideo.sourceKey, storage.cache)
+  const key = clipKey(clip.userId, clip.id)
+  const outputPath = await scratchFor(store, key, storage.tmp)
   const subtitlePath = path.join(storage.tmp, `${clip.id}.ass`)
-  await mkdir(storage.clips, { recursive: true })
-  const rendered = await renderShort({
-    sourcePath: clip.sourceVideo.localPath,
-    outputPath,
-    start: clip.startSec,
-    end: clip.endSec,
-    mode: settings.cropMode as CropMode,
-    encoder: resolveEncoder(settings.videoEncoder as "auto" | "libx264" | "h264_videotoolbox"),
-    crf: settings.ffmpegCrf,
-    preset: settings.ffmpegPreset,
-    segments,
-    subtitles: settings.subtitlesEnabled,
-    subtitlePath,
-  })
-  await rm(subtitlePath, { force: true })
+  const style = await loadRenderStyle(db, clip.sourceVideo.styleId, store, storage, clip.id)
+  const profile = style?.profile
+  let rendered: Awaited<ReturnType<typeof renderShort>>
+  try {
+    rendered = await renderShort({
+      sourcePath,
+      outputPath,
+      start: clip.startSec,
+      end: clip.endSec,
+      mode: profile ? LAYOUT_TO_CROP[profile.layout] : (settings.cropMode as CropMode),
+      encoder: resolveEncoder(settings.videoEncoder as "auto" | "libx264" | "h264_videotoolbox"),
+      crf: settings.ffmpegCrf,
+      preset: settings.ffmpegPreset,
+      segments,
+      subtitles: profile ? profile.captions.enabled : settings.subtitlesEnabled,
+      subtitlePath,
+      captionOptions: profile
+        ? { captions: profile.captions, fontFamily: style?.fontFamily, hook: { text: clip.title, style: profile.hook } }
+        : undefined,
+      overlayPath: style?.overlayPath,
+      logo: style?.logoPath && profile ? { path: style.logoPath, ...profile.logo } : undefined,
+      fontsDir: style?.fontsDir,
+      edit: profile?.edit,
+    })
+  } finally {
+    await rm(subtitlePath, { force: true })
+    await style?.cleanup()
+  }
+  await updateJobProgress(db, job.id, 90, "Saving the Short")
+  await commitFile(store, key, rendered.outputPath, storage.cache)
   const status = settings.manualReview ? "ready" : "approved"
   await db.clip.update({
     where: { id: clip.id },
-    data: { outputPath: rendered.outputPath, status, error: "" },
+    data: { outputKey: key, renderedAt: new Date(), status, error: "" },
   })
   if (!settings.manualReview && settings.publishFrequency === "after_approval") {
     await scheduleApprovedClip(db, clip.id)
   }
   if (settings.deleteSourcesAfterSuccess) await maybeDeleteSource(db, clip.sourceVideoId)
-  return { outputPath: rendered.outputPath, durationSec: rendered.durationSec }
+  return { outputKey: key, durationSec: rendered.durationSec }
 }
 
 async function maybeDeleteSource(db: PrismaClient, videoId: string) {
-  const settings = await getSettings(db)
-  if (!settings.deleteSourcesAfterSuccess) return
   const pending = await db.clip.count({
     where: { sourceVideoId: videoId, status: { in: ["candidate", "rendering"] } },
   })
   if (pending > 0) return
+  await deleteSource(db, videoId)
+}
+
+/** Removes a source file (and its worker copy) but keeps the transcript and clips. */
+export async function deleteSource(db: PrismaClient, videoId: string) {
   const video = await db.sourceVideo.findUnique({ where: { id: videoId } })
-  if (!video) return
-  const storage = await storageFor(settings)
-  await removeIfInside(storage.root, video.localPath)
+  if (!video?.sourceKey) return false
+  const { local, store } = await storageContext(db)
+  await store.delete(video.sourceKey)
+  if (store.kind !== "local") await rm(cachePath(video.sourceKey, local.cache), { force: true })
+  await db.sourceVideo.update({ where: { id: videoId }, data: { sourceKey: "", sourceDeletedAt: new Date() } })
+  return true
 }
 
 export async function scheduleApprovedClip(db: PrismaClient, clipId: string) {
-  const settings = await getSettings(db)
+  const clip = await db.clip.findUnique({ where: { id: clipId }, select: { userId: true } })
+  if (!clip) return null
+  const settings = await getSettings(db, clip.userId)
   if (settings.publishFrequency === "manual") return null
   const runAt =
     settings.publishFrequency === "after_approval" ? nextOccurrence(new Date(), settings.scheduleTime) : new Date()
   return enqueueJob(db, {
     type: "upload_youtube",
+    userId: clip.userId,
     clipId,
     runAt,
     unique: true,
@@ -382,8 +469,8 @@ export async function runUpload(db: PrismaClient, job: Job, client: YoutubeClien
     confirmPublic?: boolean
   }
   const clip = await db.clip.findUnique({ where: { id: job.clipId || "" } })
-  if (!clip?.outputPath) throw new PermanentError("Render the clip before uploading it.")
-  const settings = await getSettings(db)
+  if (!clip?.outputKey) throw new PermanentError("Render the clip before uploading it.")
+  const settings = await getSettings(db, clip.userId)
   const privacy = normalizePrivacy(payload.privacy || settings.defaultPrivacy)
   const gate = assertPublicAllowed({
     privacy,
@@ -393,7 +480,7 @@ export async function runUpload(db: PrismaClient, job: Job, client: YoutubeClien
   })
   if (!gate.ok) throw new PermanentError(gate.error)
   if (gate.markFirstPublic) {
-    await db.appSetting.update({ where: { id: "default" }, data: { hasConfirmedFirstPublic: true } })
+    await db.userSetting.update({ where: { userId: clip.userId }, data: { hasConfirmedFirstPublic: true } })
   }
   const now = new Date()
   const scheduleAt = payload.scheduleAt ? new Date(payload.scheduleAt) : null
@@ -401,14 +488,17 @@ export async function runUpload(db: PrismaClient, job: Job, client: YoutubeClien
   if (plan.waitUntil && plan.waitUntil.getTime() > now.getTime() + 15_000) {
     return { deferred: true as const, runAt: plan.waitUntil }
   }
-  await stat(clip.outputPath)
-  const fileHash = await sha256File(clip.outputPath)
+  const { local, store } = await storageContext(db)
+  const filePath = await store.fetchToFile(clip.outputKey, local.cache)
+  await stat(filePath)
+  const fileHash = await sha256File(filePath)
   const key = clipIdempotencyKey(clip.id, fileHash)
-  const fresh = await getSettings(db)
+  const fresh = await getSettings(db, clip.userId)
   const result = await performUpload(db, client, {
+    userId: clip.userId,
     clipId: clip.id,
     idempotencyKey: key,
-    filePath: clip.outputPath,
+    filePath,
     title: clip.title,
     description: clip.description,
     hashtags: JSON.parse(clip.hashtagsJson || "[]") as string[],
@@ -425,15 +515,74 @@ export async function runUpload(db: PrismaClient, job: Job, client: YoutubeClien
   return result
 }
 
-export async function runCleanup(db: PrismaClient) {
-  const settings = await getSettings(db)
-  const storage = await storageFor(settings)
-  const removed = await cleanTemp(storage.root, 30 * 60 * 1000)
-  return { removed }
+export async function runCleanup(db: PrismaClient, now = new Date()) {
+  const { local } = await storageContext(db)
+  const removed = await cleanTemp(local.root, 30 * 60 * 1000)
+  const cached = await cleanTemp(local.root, 6 * 60 * 60 * 1000, "cache")
+  const retention = await applyRetention(db, now)
+  return { removed, cached, ...retention }
 }
 
+/**
+ * Sources go once processing is done and SOURCE_RETENTION_HOURS have passed;
+ * renders go RENDER_RETENTION_DAYS after rendering. Clip details stay.
+ * Both default to off with local storage and to 24 h / 30 days with R2.
+ */
+export async function applyRetention(db: PrismaClient, now = new Date()) {
+  const hours = retentionHours()
+  let sourcesRemoved = 0
+  let rendersRemoved = 0
+  if (hours.sources > 0) {
+    const cutoff = new Date(now.getTime() - hours.sources * 3600_000)
+    const videos = await db.sourceVideo.findMany({
+      where: {
+        sourceKey: { not: "" },
+        status: { in: ["ready", "failed"] },
+        updatedAt: { lte: cutoff },
+        clips: { none: { status: { in: ["candidate", "rendering"] } } },
+        jobs: { none: { status: { in: ["pending", "running"] } } },
+      },
+      select: { id: true },
+      take: 100,
+    })
+    for (const video of videos) if (await deleteSource(db, video.id)) sourcesRemoved += 1
+  }
+  if (hours.renders > 0) {
+    const cutoff = new Date(now.getTime() - hours.renders * 3600_000)
+    const clips = await db.clip.findMany({
+      where: {
+        outputKey: { not: "" },
+        renderedAt: { lte: cutoff },
+        jobs: { none: { status: { in: ["pending", "running"] } } },
+      },
+      select: { id: true, outputKey: true },
+      take: 200,
+    })
+    if (clips.length) {
+      const { local, store } = await storageContext(db)
+      for (const clip of clips) {
+        await store.delete(clip.outputKey)
+        if (store.kind !== "local") await rm(cachePath(clip.outputKey, local.cache), { force: true })
+        await db.clip.update({ where: { id: clip.id }, data: { outputKey: "" } })
+        rendersRemoved += 1
+      }
+    }
+  }
+  return { sourcesRemoved, rendersRemoved }
+}
+
+/** Daily auto-publish, once per user per day at that user's schedule time. */
 export async function scanSchedules(db: PrismaClient) {
-  const settings = await getSettings(db)
+  const due = await db.userSetting.findMany({ where: { publishFrequency: "daily" } })
+  for (const prefs of due) {
+    await scanUserSchedule(db, prefs.userId).catch((error) =>
+      log("error", "schedule scan failed", { userId: prefs.userId, message: String(error) }),
+    )
+  }
+}
+
+async function scanUserSchedule(db: PrismaClient, userId: string) {
+  const settings = await getSettings(db, userId)
   if (settings.publishFrequency !== "daily") return
   const now = new Date()
   const [hours, minutes] = settings.scheduleTime.split(":").map(Number)
@@ -441,7 +590,7 @@ export async function scanSchedules(db: PrismaClient) {
   slot.setHours(hours || 0, minutes || 0, 0, 0)
   const today = quotaDay(now)
   if (now.getTime() < slot.getTime() || settings.lastAutoPublishDay === today) return
-  const clips = await db.clip.findMany({ where: { status: "approved" } })
+  const clips = await db.clip.findMany({ where: { userId, status: "approved" } })
   for (const clip of clips) {
     const existing = await db.upload.findFirst({
       where: { clipId: clip.id, OR: [{ youtubeVideoId: { not: "" } }, { status: { in: ["uploading", "uploaded", "scheduled"] } }] },
@@ -449,11 +598,12 @@ export async function scanSchedules(db: PrismaClient) {
     if (existing) continue
     await enqueueJob(db, {
       type: "upload_youtube",
+      userId,
       clipId: clip.id,
       sourceVideoId: clip.sourceVideoId,
       unique: true,
       payload: { privacy: settings.defaultPrivacy, scheduleAt: null, confirmPublic: false },
     })
   }
-  await db.appSetting.update({ where: { id: "default" }, data: { lastAutoPublishDay: today } })
+  await db.userSetting.update({ where: { userId }, data: { lastAutoPublishDay: today } })
 }

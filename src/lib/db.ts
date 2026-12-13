@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client"
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; pragma?: boolean }
+const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; connected?: boolean }
 
 export const prisma =
   globalForPrisma.prisma ??
@@ -10,11 +10,11 @@ export const prisma =
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma
 
+/** Connects early so the worker fails loudly at startup if Postgres is unreachable. */
 export async function prepareDatabase() {
-  if (globalForPrisma.pragma) return
-  await prisma.$queryRawUnsafe("PRAGMA journal_mode=WAL;")
-  await prisma.$queryRawUnsafe("PRAGMA busy_timeout=5000;")
-  globalForPrisma.pragma = true
+  if (globalForPrisma.connected) return
+  await prisma.$connect()
+  globalForPrisma.connected = true
 }
 
 export type Db = PrismaClient

@@ -8,12 +8,20 @@ export type MediaInfo = {
   videoCodec: string
   audioCodec: string
   hasAudio: boolean
+  /** Average frame rate, 0 when unknown. */
+  fps: number
+}
+
+function rate(value: string | undefined): number {
+  const [num, den] = (value || "").split("/").map(Number)
+  const fps = den ? num / den : num
+  return Number.isFinite(fps) && fps > 0 && fps < 241 ? fps : 0
 }
 
 export function parseProbe(json: unknown): MediaInfo {
   const data = json as {
     format?: { duration?: string }
-    streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number }[]
+    streams?: { codec_type?: string; codec_name?: string; width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string }[]
   }
   const streams = data.streams ?? []
   const video = streams.find((stream) => stream.codec_type === "video")
@@ -25,6 +33,7 @@ export function parseProbe(json: unknown): MediaInfo {
     videoCodec: video?.codec_name ?? "",
     audioCodec: audio?.codec_name ?? "",
     hasAudio: Boolean(audio),
+    fps: rate(video?.avg_frame_rate) || rate(video?.r_frame_rate),
   }
 }
 

@@ -1,15 +1,9 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
-import { getSettings } from "@/lib/settings/store"
-import { diskStatus, resolveStorageDir } from "@/lib/storage/disk"
-import { toolReport } from "@/lib/system/doctor"
+import { workerHealth } from "@/lib/queue/heartbeat"
 
 export async function GET(request: NextRequest) {
-  return withApi(request, async () => {
-    const settings = await getSettings(prisma)
-    const root = resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR)
-    return Response.json({ tools: toolReport(settings), disk: diskStatus(root, settings.diskWarnThresholdGb) })
-  })
+  return withUser(request, async () => Response.json(await workerHealth(prisma)))
 }

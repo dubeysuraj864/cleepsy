@@ -1,24 +1,24 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { readJson } from "@/lib/http"
-import { getSettings } from "@/lib/settings/store"
-import { cleanTemp, ensureStorage, removeIfInside, resolveStorageDir } from "@/lib/storage/disk"
+import { storageContext } from "@/lib/storage/context"
+import { cleanTemp } from "@/lib/storage/disk"
 
 export async function POST(request: NextRequest) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const body = await readJson<{ publishedRenders?: boolean }>(request).catch(() => ({ publishedRenders: false }))
-    const settings = await getSettings(prisma)
-    const storage = await ensureStorage(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR))
-    const tempRemoved = await cleanTemp(storage.root, 0)
+    const { local: storage, store } = await storageContext(prisma)
+    // The temp folder is shared by every user's jobs; only an admin may empty it.
+    const tempRemoved = user.role === "admin" ? await cleanTemp(storage.root, 0) : 0
     let rendersRemoved = 0
     if (body.publishedRenders) {
-      const uploads = await prisma.upload.findMany({ where: { status: "uploaded" }, include: { clip: true } })
+      const uploads = await prisma.upload.findMany({ where: { userId: user.id, status: "uploaded" }, include: { clip: true } })
       for (const upload of uploads) {
-        if (!upload.clip.outputPath) continue
-        await removeIfInside(storage.root, upload.clip.outputPath)
-        await prisma.clip.update({ where: { id: upload.clipId }, data: { outputPath: "" } })
+        if (!upload.clip.outputKey) continue
+        await store.delete(upload.clip.outputKey)
+        await prisma.clip.update({ where: { id: upload.clipId }, data: { outputKey: "" } })
         rendersRemoved += 1
       }
     }

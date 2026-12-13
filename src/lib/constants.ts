@@ -1,5 +1,5 @@
 export const PERMISSION_TEXT =
-  "I own this video or have permission to reuse it. Shortbay will not try to bypass DRM or access controls."
+  "I own this video or have permission to reuse it. Cleepsy will not try to bypass DRM or access controls."
 
 export const APP_PORT = Number(process.env.APP_PORT || 43123)
 
@@ -19,7 +19,7 @@ export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.readonly",
 ]
 
-export const MARKER_PREFIX = "shortbay:"
+export const MARKER_PREFIX = "cleepsy:"
 
 export function clipMarker(clipId: string): string {
   return `${MARKER_PREFIX}${clipId}`

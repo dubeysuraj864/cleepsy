@@ -15,7 +15,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { DateTimePicker } from "@/components/ui/date-time-picker"
+import { PageSkeleton } from "@/components/ui/page"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 type Status = {
@@ -34,12 +35,13 @@ type Status = {
   settings: { hasConfirmedFirstPublic: boolean; allowUnattendedPublic: boolean; defaultPrivacy: string }
 }
 
-type Clip = { id: string; title: string; status: string; outputPath: string }
+type Clip = { id: string; title: string; status: string; outputKey: string }
 
 export function PublishingPage() {
   const [status, setStatus] = useState<Status | null>(null)
   const [clips, setClips] = useState<Clip[]>([])
   const [error, setError] = useState("")
+  const [connectError, setConnectError] = useState("")
   const [privacy, setPrivacy] = useState("private")
   const [scheduleAt, setScheduleAt] = useState("")
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -53,7 +55,7 @@ export function PublishingPage() {
       ])
       setStatus(next)
       setPrivacy(next.settings.defaultPrivacy || "private")
-      setClips(library.clips.filter((clip) => clip.outputPath))
+      setClips(library.clips.filter((clip) => clip.outputKey))
       setError("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load publishing")
@@ -61,7 +63,19 @@ export function PublishingPage() {
   }
 
   useEffect(() => {
-    const kick = setTimeout(() => void load(), 0)
+    const kick = setTimeout(() => {
+      void load()
+      // Result of the YouTube connect round trip; shown once, then removed from the address.
+      const url = new URL(window.location.href)
+      const failed = url.searchParams.get("youtube_error")
+      if (failed) setConnectError(failed)
+      if (url.searchParams.get("connected") === "1") toast.success("YouTube connected")
+      if (failed || url.searchParams.has("connected")) {
+        url.searchParams.delete("youtube_error")
+        url.searchParams.delete("connected")
+        window.history.replaceState(null, "", url.pathname + url.search)
+      }
+    }, 0)
     return () => clearTimeout(kick)
   }, [])
 
@@ -102,29 +116,39 @@ export function PublishingPage() {
     void upload(clipId, privacy === "public")
   }
 
-  if (error && !status) return <p className="text-destructive">{error}</p>
-  if (!status) return <p className="text-muted-foreground">Loading publishing…</p>
+  if (error && !status) return <p className="border border-destructive bg-destructive/10 px-4 py-3 font-mono text-xs text-destructive">{error}</p>
+  if (!status) return <PageSkeleton cards={3} />
 
   const quotaWidth = Math.min(100, (status.quota.used / Math.max(1, status.quota.limit)) * 100)
 
   return (
-    <div className="space-y-5">
-      <header>
-        <h1 className="text-4xl" style={{ fontFamily: "var(--font-display)" }}>Publishing</h1>
+    <div className="animate-rise space-y-5">
+      <header className="border-b border-border pb-4">
+        <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
+          Publishing
+        </p>
+        <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
+          Publishing
+        </h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
           Uploads use your own Google Cloud project. An unverified app can be limited to private videos until Google reviews it. Default privacy stays private.
         </p>
       </header>
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle>{status.connected ? status.channelTitle || "Connected channel" : "YouTube is not connected"}</CardTitle>
           <CardDescription>
             Quota today: {status.quota.used.toLocaleString()} / {status.quota.limit.toLocaleString()} units. One upload costs 1,600.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="h-2 overflow-hidden rounded-full bg-muted">
-            <div className="h-full bg-primary" style={{ width: `${quotaWidth}%` }} />
+          {connectError && !status.connected ? (
+            <p role="alert" className="border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {connectError}
+            </p>
+          ) : null}
+          <div className="h-2.5 overflow-hidden border border-border bg-muted">
+            <div className="h-full bg-primary transition-all" style={{ width: `${quotaWidth}%` }} />
           </div>
           <div className="flex flex-wrap gap-2">
             {!status.connected && <Button onClick={connect}>Connect YouTube</Button>}
@@ -144,7 +168,7 @@ export function PublishingPage() {
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle>Approved clips</CardTitle>
           <CardDescription>Public uploads ask the first time, even if you came here on purpose.</CardDescription>
         </CardHeader>
@@ -160,7 +184,7 @@ export function PublishingPage() {
                 <SelectItem value="public">Public</SelectItem>
               </SelectContent>
             </Select>
-            <Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} />
+            <DateTimePicker value={scheduleAt} onChange={setScheduleAt} placeholder="Upload now, or pick a time" />
           </div>
           {clips.length === 0 && <p className="text-sm text-muted-foreground">Approve a rendered clip in the library first.</p>}
           {clips.map((clip) => (
@@ -174,16 +198,16 @@ export function PublishingPage() {
         </CardContent>
       </Card>
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle>History</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {status.uploads.length === 0 && <p className="text-sm text-muted-foreground">No uploads yet.</p>}
           {status.uploads.map((upload) => (
-            <div key={upload.id} className="flex flex-wrap items-start justify-between gap-2">
+            <div key={upload.id} className="flex flex-wrap items-start justify-between gap-2 border-t border-border/60 pt-3 first:border-t-0 first:pt-0">
               <div>
                 <p className="font-medium">{upload.title}</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
                   {upload.privacy}
                   {upload.youtubeVideoId ? ` · ${upload.youtubeVideoId}` : ""}
                   {upload.error ? ` · ${upload.error}` : ""}
@@ -199,7 +223,7 @@ export function PublishingPage() {
           <DialogHeader>
             <DialogTitle>Publish this Short publicly?</DialogTitle>
             <DialogDescription>
-              This is the first public upload from Shortbay. It will be visible to anyone if YouTube accepts a public privacy status. Unverified apps are often forced to stay private.
+              This is the first public upload from Cleepsy. It will be visible to anyone if YouTube accepts a public privacy status. Unverified apps are often forced to stay private.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

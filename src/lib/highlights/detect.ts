@@ -14,6 +14,8 @@ export async function detectHighlights(input: {
   maxDur: number
   count: number
   focus?: string
+  /** How titles should read, from the video's style. */
+  titleStyle?: string
   model?: JsonModel | null
   energy?: (start: number, end: number) => Promise<number | null>
   scenes?: (start: number, end: number) => Promise<number[]>
@@ -38,7 +40,8 @@ export async function detectHighlights(input: {
         window,
         minDur,
         maxDur,
-        input.focus || "GTA gameplay, commentary, reactions, and livestream highlights",
+        input.focus || "podcasts, creator interviews, storytelling, actionable insights, reactions, and strong self-contained moments",
+        input.titleStyle,
       )
       let parsed = null as ReturnType<typeof parseHighlightJson> | null
       let lastError = ""
@@ -76,12 +79,12 @@ export async function detectHighlights(input: {
           confidence: scores.total / 100,
           scores,
           reason: clip.reason || "Selected from the transcript.",
-          engine: "ollama",
+          engine: input.model.engine ?? "ollama",
         })
       }
     }
     if (collected.length === 0) {
-      notes.push("Ollama returned nothing usable. Fell back to speech-density ranking.")
+      notes.push("The AI model returned nothing usable. Fell back to speech-density ranking.")
       drafts = heuristicHighlights(input.segments, minDur, maxDur, count)
     } else {
       drafts = collected
@@ -105,8 +108,8 @@ export async function detectHighlights(input: {
       minDur,
       maxDur,
       snapped: clip.scores.boundary >= 80,
-      hookStrength: clip.engine === "ollama" ? clip.scores.hook / 100 : undefined,
-      payoffStrength: clip.engine === "ollama" ? clip.scores.payoff / 100 : undefined,
+      hookStrength: clip.engine !== "heuristic" ? clip.scores.hook / 100 : undefined,
+      payoffStrength: clip.engine !== "heuristic" ? clip.scores.payoff / 100 : undefined,
       energyDb,
       sceneTimes,
     })

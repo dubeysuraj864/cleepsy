@@ -1,13 +1,13 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { HttpError } from "@/lib/http"
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const { id } = await context.params
-    const job = await prisma.job.findUnique({ where: { id } })
+    const job = await prisma.job.findFirst({ where: { id, userId: user.id } })
     if (!job) throw new HttpError(404, "Job not found.")
     return Response.json({ job })
   })

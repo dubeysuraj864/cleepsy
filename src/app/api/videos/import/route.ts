@@ -1,35 +1,42 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
+import { assertCanStartSource } from "@/lib/billing/plan"
 import { prisma } from "@/lib/db"
 import { HttpError, readJson } from "@/lib/http"
 import { parseYoutubeUrl, permissionRecord } from "@/lib/import/ytdlp"
-import { hasActiveVideoJob, enqueueJob } from "@/lib/queue/store"
-import { getSettings } from "@/lib/settings/store"
-import { diskStatus, ensureStorage, resolveStorageDir } from "@/lib/storage/disk"
+import { enqueueJob, startVideoExclusive } from "@/lib/queue/store"
+import { storageContext } from "@/lib/storage/context"
+import { styleForNewVideo } from "@/lib/styles/store"
+import { diskStatus } from "@/lib/storage/disk"
 
 export async function POST(request: NextRequest) {
-  return withApi(request, async () => {
-    const body = await readJson<{ url?: string; permissionConfirmed?: boolean }>(request)
+  return withUser(request, async (user) => {
+    const body = await readJson<{ url?: string; permissionConfirmed?: boolean; styleId?: string }>(request)
     const permission = permissionRecord(body.permissionConfirmed === true)
     const url = parseYoutubeUrl(body.url || "")
-    if (await hasActiveVideoJob(prisma)) {
-      throw new HttpError(409, "Shortbay is already working on a video. It processes one at a time.")
+    await assertCanStartSource(prisma, user.id)
+    // With local storage the download lands on this machine, so check its disk first.
+    // With R2 the worker checks its own disk when it picks up the job.
+    const { local, driver, settings } = await storageContext(prisma)
+    if (driver === "local" && diskStatus(local.root, settings.diskWarnThresholdGb).blocked) {
+      throw new HttpError(507, "Free disk space is below 2 GB. Free some space before importing.")
     }
-    const settings = await getSettings(prisma)
-    const storage = await ensureStorage(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR))
-    const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
-    if (disk.blocked) throw new HttpError(507, "Free disk space is below 2 GB. Free some space before importing.")
-    const video = await prisma.sourceVideo.create({
-      data: {
-        title: "YouTube import",
-        sourceType: "youtube",
-        sourceUrl: url,
-        localPath: "",
-        ...permission,
-      },
+    const styleId = await styleForNewVideo(prisma, user.id, body.styleId)
+    const { video, queued } = await startVideoExclusive(prisma, user.id, async (tx) => {
+      const video = await tx.sourceVideo.create({
+        data: {
+          userId: user.id,
+          styleId,
+          title: "YouTube import",
+          sourceType: "youtube",
+          sourceUrl: url,
+          ...permission,
+        },
+      })
+      const queued = await enqueueJob(tx, { type: "import_youtube", sourceVideoId: video.id, unique: true })
+      return { video, queued }
     })
-    const queued = await enqueueJob(prisma, { type: "import_youtube", sourceVideoId: video.id, unique: true })
     return Response.json({ videoId: video.id, jobId: queued.job.id }, { status: 201 })
   })
 }

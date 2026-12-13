@@ -1,15 +1,17 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { HttpError } from "@/lib/http"
-import { streamFile } from "@/lib/media"
+import { serveObject } from "@/lib/media"
+import { storageContext } from "@/lib/storage/context"
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const { id } = await context.params
-    const video = await prisma.sourceVideo.findUnique({ where: { id } })
-    if (!video?.localPath) throw new HttpError(404, "The source file is not on disk.")
-    return streamFile(request, video.localPath)
+    const video = await prisma.sourceVideo.findFirst({ where: { id, userId: user.id } })
+    if (!video?.sourceKey) throw new HttpError(404, "The source file is no longer stored.")
+    const { store } = await storageContext(prisma)
+    return serveObject(request, store, video.sourceKey)
   })
 }

@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -10,9 +11,12 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-const PERMISSION = "I own this video or have permission to reuse it. Shortbay will not try to bypass DRM or access controls."
+const PERMISSION = "I own this video or have permission to reuse it. Cleepsy will not try to bypass DRM or access controls."
 
-type Job = { id: string; status: string; progress: number; message: string; error: string; type: string }
+type Job = { id: string; status: string; progress: number; message: string; error: string; type: string; sourceVideoId?: string | null }
+
+const SOURCE_JOBS = new Set(["import_youtube", "process_video"])
+const ACTIVE = new Set(["pending", "running"])
 
 export function CreatePage() {
   const [url, setUrl] = useState("")
@@ -23,19 +27,53 @@ export function CreatePage() {
   const [videoId, setVideoId] = useState("")
   const [busy, setBusy] = useState(false)
   const [clips, setClips] = useState(0)
+  const [styles, setStyles] = useState<{ id: string; name: string; isDefault: boolean; summary: string }[]>([])
+  const [styleId, setStyleId] = useState("")
+  const [title, setTitle] = useState("")
+
+  // Work runs on the server, so after a refresh, a new tab or signing in again,
+  // pick up the video that is still downloading or being processed.
+  useEffect(() => {
+    let alive = true
+    api<{ jobs: Job[] }>("/api/jobs")
+      .then((body) => {
+        const running = body.jobs.find((item) => SOURCE_JOBS.has(item.type) && ACTIVE.has(item.status) && item.sourceVideoId)
+        if (!alive || !running?.sourceVideoId) return
+        setJob((current) => current ?? running)
+        setVideoId((current) => current || running.sourceVideoId || "")
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
 
   useEffect(() => {
-    if (!job || job.status === "succeeded" || job.status === "failed") return
+    api<{ styles: { id: string; name: string; isDefault: boolean; profile: { summary: string } }[] }>("/api/styles")
+      .then((body) => {
+        setStyles(body.styles.map((style) => ({ id: style.id, name: style.name, isDefault: style.isDefault, summary: style.profile.summary })))
+        setStyleId(body.styles.find((style) => style.isDefault)?.id ?? "none")
+      })
+      .catch(() => setStyleId("none"))
+  }, [])
+
+  useEffect(() => {
+    // A finished download hands over to processing, so keep watching the video until that starts.
+    const handingOver = job?.type === "import_youtube" && job.status === "succeeded"
+    if (!job || (!ACTIVE.has(job.status) && !handingOver)) return
     const timer = setInterval(() => {
       api<{ job: Job }>(`/api/jobs/${job.id}`)
         .then((body) => setJob(body.job))
         .catch((error: Error) => toast.error(error.message))
       if (videoId) {
-        api<{ video: { clips: unknown[]; jobs: Job[] } }>(`/api/videos/${videoId}`)
+        api<{ video: { title: string; clips: unknown[]; jobs: Job[] } }>(`/api/videos/${videoId}`)
           .then((body) => {
             setClips(body.video.clips.length)
-            const active = body.video.jobs.find((item) => item.status === "running" || item.status === "pending")
+            setTitle(body.video.title)
+            const active = body.video.jobs.find((item) => ACTIVE.has(item.status))
+            const processed = body.video.jobs.find((item) => item.type === "process_video")
             if (active && active.id !== job.id) setJob(active)
+            else if (!active && handingOver && processed) setJob(processed)
           })
           .catch(() => undefined)
       }
@@ -48,7 +86,7 @@ export function CreatePage() {
     try {
       const body = await api<{ videoId: string; jobId: string }>("/api/videos/import", {
         method: "POST",
-        body: JSON.stringify({ url, permissionConfirmed: allowedUrl }),
+        body: JSON.stringify({ url, permissionConfirmed: allowedUrl, styleId: styleId || "none" }),
       })
       setVideoId(body.videoId)
       setJob({ id: body.jobId, status: "pending", progress: 0, message: "Queued", error: "", type: "import_youtube" })
@@ -69,6 +107,7 @@ export function CreatePage() {
         headers: {
           "x-permission-confirmed": "yes",
           "x-filename": encodeURIComponent(file.name),
+          "x-style-id": styleId || "none",
           "content-type": file.type || "application/octet-stream",
         },
         body: file,
@@ -86,24 +125,55 @@ export function CreatePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <header>
-        <h1 className="text-4xl" style={{ fontFamily: "var(--font-display)" }}>Create clips</h1>
-        <p className="mt-2 max-w-2xl text-muted-foreground">
-          Paste a YouTube link you are allowed to reuse, or choose a file already on this Mac. Shortbay will not try to get around a private, age-gated, or protected video.
+    <div className="animate-rise space-y-6">
+      <header className="border-b border-border pb-4">
+        <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
+          Create
+        </p>
+        <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
+          Create clips
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+          Paste a YouTube link you are allowed to reuse, or choose a file already on this Mac. Cleepsy will not try to get around a private, age-gated, or protected video.
         </p>
       </header>
+      <section className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-border bg-card px-4 py-3">
+        <label htmlFor="style-pick" className="text-sm font-medium">
+          Edit like
+        </label>
+        <select
+          id="style-pick"
+          value={styleId}
+          onChange={(event) => setStyleId(event.target.value)}
+          className="h-9 min-w-48 border border-border bg-background px-2.5 font-mono text-xs outline-none focus-visible:border-foreground"
+        >
+          <option value="none">No style (Settings defaults)</option>
+          {styles.map((style) => (
+            <option key={style.id} value={style.id}>
+              {style.name}
+              {style.isDefault ? " (default)" : ""}
+            </option>
+          ))}
+        </select>
+        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {styles.find((style) => style.id === styleId)?.summary ||
+            (styles.length === 0 ? "Teach Cleepsy your look from Shorts you've made." : "Clip length, captions and branding come from the style.")}
+        </p>
+        <Link href="/styles" className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
+          {styles.length === 0 ? "Create a style" : "Manage styles"}
+        </Link>
+      </section>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader>
+          <CardHeader className="border-b border-border pb-3">
             <CardTitle>YouTube URL</CardTitle>
             <CardDescription>yt-dlp downloads only after you check the box.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://www.youtube.com/watch?v=..." />
-            <Label className="items-start gap-3">
+            <Label className="items-start gap-3 border border-border bg-muted/40 p-3">
               <Checkbox checked={allowedUrl} onCheckedChange={(checked) => setAllowedUrl(checked === true)} />
-              <span className="text-sm leading-5 font-normal">{PERMISSION}</span>
+              <span className="text-xs leading-5 font-normal text-foreground/85">{PERMISSION}</span>
             </Label>
             <Button disabled={busy || !allowedUrl || !url.trim()} onClick={importUrl}>
               Download and find moments
@@ -111,15 +181,15 @@ export function CreatePage() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader>
+          <CardHeader className="border-b border-border pb-3">
             <CardTitle>Local file</CardTitle>
             <CardDescription>Use this when a download fails or the video never lived on YouTube.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Input type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.mkv" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-            <Label className="items-start gap-3">
+            <Label className="items-start gap-3 border border-border bg-muted/40 p-3">
               <Checkbox checked={allowedFile} onCheckedChange={(checked) => setAllowedFile(checked === true)} />
-              <span className="text-sm leading-5 font-normal">{PERMISSION}</span>
+              <span className="text-xs leading-5 font-normal text-foreground/85">{PERMISSION}</span>
             </Label>
             <Button disabled={busy || !allowedFile || !file} onClick={uploadFile}>
               Upload and find moments
@@ -128,24 +198,41 @@ export function CreatePage() {
         </Card>
       </div>
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle>Job</CardTitle>
-          <CardDescription>One source video is processed at a time. Duration, subtitles, and crop mode live in Settings.</CardDescription>
+          <CardDescription>One source video is processed at a time. With a style, clip length, captions and branding come from it; otherwise from Settings.</CardDescription>
         </CardHeader>
         <CardContent>
-          {!job && <p className="text-muted-foreground">No job yet.</p>}
+          {!job && <p className="text-sm text-muted-foreground">No job yet.</p>}
           {job && (
-            <div className="space-y-2">
-              <div className="flex justify-between text-sm">
+            <div className="space-y-2.5">
+              {title && title !== "Untitled" ? <p className="truncate text-sm font-medium">{title}</p> : null}
+              {ACTIVE.has(job.status) ? (
+                <p className="text-xs text-muted-foreground">
+                  This runs on the server. You can refresh, close the tab or sign out, and it keeps going.
+                </p>
+              ) : null}
+              <div className="flex justify-between font-mono text-xs">
                 <span>{job.message || job.status}</span>
-                <span className="tabular-nums">{job.progress}%</span>
+                <span className="tabular-nums text-muted-foreground">{job.progress}%</span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-muted">
-                <div className="h-full bg-primary transition-all" style={{ width: `${job.progress}%` }} />
+              <div className="h-2.5 overflow-hidden border border-border bg-muted">
+                <div
+                  className={`h-full bg-primary transition-all duration-500 ease-out ${job.status === "running" || job.status === "pending" ? "stripes animate-stripes" : ""}`}
+                  style={{ width: `${job.progress}%` }}
+                />
               </div>
-              {job.error && <p className="text-sm text-destructive">{job.error}</p>}
-              {clips > 0 && <p className="text-sm">{clips} clips are in the library, including ones still rendering.</p>}
-              <p className="text-xs text-muted-foreground">
+              {job.error && <p className="border border-destructive bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">{job.error}</p>}
+              {clips > 0 && (
+                <p className="font-mono text-xs text-foreground">
+                  {clips} clips are in the{" "}
+                  <Link href="/library" className="underline underline-offset-2">
+                    library
+                  </Link>
+                  , including ones still rendering.
+                </p>
+              )}
+              <p className="font-mono text-[11px] text-muted-foreground">
                 Rankings explain the cut. They do not predict views.
               </p>
             </div>

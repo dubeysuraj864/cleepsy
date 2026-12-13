@@ -1,6 +1,17 @@
 import type { RawModelClip } from "./types"
 
-const GENERIC_TAGS = ["#Shorts", "#Gameplay", "#Highlights"]
+const GENERIC_TAGS = ["#Shorts", "#Reels", "#Podcast", "#Creator"]
+
+function inferTopicTags(text: string): string[] {
+  const tags: string[] = []
+  if (/gta\s*6|gta6/i.test(text)) tags.push("#GTA6")
+  if (/\b(?:ai|claude|openai|chatgpt|llm|gpt)\b/i.test(text)) tags.push("#AI")
+  if (/\b(?:podcast|interview|episode|conversation|guest|host)\b/i.test(text)) tags.push("#Podcast")
+  if (/\b(?:startup|founder|business|revenue|marketing|brand|company)\b/i.test(text)) tags.push("#Business")
+  if (/\b(?:code|coding|software|developer|tech|engineering|product)\b/i.test(text)) tags.push("#Tech")
+  if (/\b(?:gameplay|valorant|minecraft|stream|boss|clutch)\b/i.test(text)) tags.push("#Gaming")
+  return tags
+}
 
 export function extractJson(raw: string): unknown {
   let text = raw.trim().replace(/^\uFEFF/, "")
@@ -31,8 +42,8 @@ export function normalizeHashtags(tags: unknown, text = ""): string[] {
     if (tag.length < 2) continue
     if (!out.some((existing) => existing.toLowerCase() === tag.toLowerCase())) out.push(tag)
   }
-  if (/gta\s*6|gta6/i.test(text) && !out.some((tag) => tag.toLowerCase() === "#gta6")) {
-    out.push("#GTA6")
+  for (const inferred of inferTopicTags(text)) {
+    if (!out.some((tag) => tag.toLowerCase() === inferred.toLowerCase())) out.push(inferred)
   }
   const withoutShorts = out.filter((tag) => tag.toLowerCase() !== "#shorts")
   const ordered = ["#Shorts", ...withoutShorts]

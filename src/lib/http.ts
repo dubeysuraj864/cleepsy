@@ -1,4 +1,5 @@
 import { hostnameOf, isHostAllowed, isLocalHostname } from "./auth/hosts"
+import { allowedHosts } from "./auth/gate"
 
 export class HttpError extends Error {
   constructor(
@@ -32,7 +33,8 @@ export function jsonError(status: number, message: string, extra?: Record<string
  */
 export function assertLocalhost(request: Request) {
   const hostname = hostnameOf(request.headers.get("host"))
-  if (!isHostAllowed(hostname, process.env.ALLOWED_HOSTS)) {
+  const allowed = allowedHosts({ ALLOWED_HOSTS: process.env.ALLOWED_HOSTS, APP_URL: process.env.APP_URL })
+  if (!isHostAllowed(hostname, allowed)) {
     throw new HttpError(403, "This host is not allowed. Add it to ALLOWED_HOSTS in .env.local.")
   }
   const origin = request.headers.get("origin")
@@ -45,7 +47,7 @@ export function assertLocalhost(request: Request) {
     }
     const originHost = parsed.hostname.toLowerCase()
     const sameHost = originHost === hostname || (isLocalHostname(originHost) && isLocalHostname(hostname))
-    if (!sameHost || !isHostAllowed(originHost, process.env.ALLOWED_HOSTS)) {
+    if (!sameHost || !isHostAllowed(originHost, allowed)) {
       throw new HttpError(403, "Cross-origin requests are blocked.")
     }
   }

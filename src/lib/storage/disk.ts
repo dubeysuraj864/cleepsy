@@ -27,7 +27,7 @@ export function diskStatus(target: string, warnGb: number) {
 }
 
 export async function ensureStorage(root: string) {
-  for (const name of ["sources", "clips", "tmp"]) {
+  for (const name of ["sources", "clips", "tmp", "cache"]) {
     await mkdir(path.join(root, name), { recursive: true })
   }
   return {
@@ -35,6 +35,8 @@ export async function ensureStorage(root: string) {
     sources: path.join(root, "sources"),
     clips: path.join(root, "clips"),
     tmp: path.join(root, "tmp"),
+    /** Worker-side copies of objects fetched from remote storage. */
+    cache: path.join(root, "cache"),
   }
 }
 
@@ -54,8 +56,8 @@ export async function removeIfInside(root: string, target: string) {
   return true
 }
 
-export async function cleanTemp(root: string, olderThanMs = 60 * 60 * 1000) {
-  const tmp = path.join(root, "tmp")
+export async function cleanTemp(root: string, olderThanMs = 60 * 60 * 1000, folder: "tmp" | "cache" = "tmp") {
+  const tmp = path.join(root, folder)
   let removed = 0
   let names: string[] = []
   try {

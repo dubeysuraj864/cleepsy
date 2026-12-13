@@ -9,6 +9,7 @@ export async function listOllamaModels(baseUrl: string): Promise<string[]> {
 
 export function ollamaModel(baseUrl: string, model: string): JsonModel {
   return {
+    engine: "ollama",
     async complete(prompt: string) {
       const response = await fetch(new URL("/api/generate", baseUrl), {
         method: "POST",

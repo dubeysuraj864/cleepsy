@@ -1,19 +1,21 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
+import { youtubeConnection } from "@/lib/youtube/google"
 import { prisma } from "@/lib/db"
 import { getSettings, publicSettings } from "@/lib/settings/store"
 import { quotaDay } from "@/lib/youtube/policy"
 
 export async function GET(request: NextRequest) {
-  return withApi(request, async () => {
-    const settings = await getSettings(prisma)
-    const token = await prisma.oauthToken.findUnique({ where: { id: "default" } })
+  return withUser(request, async (user) => {
+    const settings = await getSettings(prisma, user.id)
+    const token = await youtubeConnection(prisma, user.id)
     const today = quotaDay(new Date())
     const used = settings.quotaDay === today ? settings.quotaUnitsUsed : 0
-    const uploads = await prisma.upload.findMany({ orderBy: { createdAt: "desc" }, take: 30, include: { clip: true } })
+    const uploads = await prisma.upload.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 30, include: { clip: true } })
     return Response.json({
-      connected: Boolean(token),
+      // Tokens without a chosen channel are a half-finished connect, not a connection.
+      connected: Boolean(token && settings.youtubeChannelId),
       channelId: settings.youtubeChannelId,
       channelTitle: settings.youtubeChannelTitle,
       quota: { used, limit: settings.quotaLimit, remaining: Math.max(0, settings.quotaLimit - used), day: today },

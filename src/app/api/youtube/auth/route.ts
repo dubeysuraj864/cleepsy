@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
     const response = Response.json({ url })
     response.headers.append(
       "set-cookie",
-      `shortbay_oauth=${state}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax`,
+      `cleepsy_oauth=${state}; HttpOnly; Path=/; Max-Age=600; SameSite=Lax`,
     )
     return response
   })

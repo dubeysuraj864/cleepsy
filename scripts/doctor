@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reports whether this Mac (or the current machine) can run Shortbay.
+# Reports whether this Mac (or the current machine) can run Cleepsy.
 # It prints versions and missing tools. It does not install anything.
 
 set -u
@@ -17,7 +17,7 @@ first_line() {
   "${cmd[@]}" "$@" 2>&1 | head -n 1
 }
 
-echo "Shortbay doctor"
+echo "Cleepsy doctor"
 echo "---------------"
 
 if command -v node >/dev/null 2>&1; then
@@ -129,7 +129,7 @@ fi
 avail_kb="$(df -Pk "$root" | awk 'NR==2 {print $4}')"
 avail_gb="$((avail_kb / 1024 / 1024))"
 if [ "$avail_gb" -lt 10 ]; then
-  note "disk" "${avail_gb} GB free. Shortbay warns by default under 10 GB."
+  note "disk" "${avail_gb} GB free. Cleepsy warns by default under 10 GB."
 else
   ok "disk" "${avail_gb} GB free"
 fi
@@ -140,7 +140,7 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 if [ "$warn" -ne 0 ]; then
-  echo "Shortbay can start, with the warnings above."
+  echo "Cleepsy can start, with the warnings above."
   exit 0
 fi
 echo "Ready."

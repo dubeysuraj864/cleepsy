@@ -35,3 +35,17 @@ export async function streamFile(request: Request, filePath: string, contentType
     },
   })
 }
+
+/** Sends a stored object to the browser: a short-lived signed URL with remote storage, a ranged stream locally. */
+export async function serveObject(
+  request: Request,
+  store: import("./storage/blob").BlobStore,
+  key: string,
+  options?: { downloadName?: string; contentType?: string },
+) {
+  const signed = await store.signedUrl(key, { expiresInSec: 3600, downloadName: options?.downloadName })
+  if (signed) return new Response(null, { status: 302, headers: { location: signed, "cache-control": "private, no-store" } })
+  const filePath = store.localPath(key)
+  if (!filePath) throw new Error("Storage has neither a URL nor a local file for this object.")
+  return streamFile(request, filePath, options?.contentType)
+}
