@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // whisper.cpp checkout and local media: not ours, not in git.
+    "vendor/**",
+    "data/**",
   ]),
 ]);
 

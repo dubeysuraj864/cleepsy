@@ -1,13 +1,15 @@
 import type { NextRequest } from "next/server"
 
 import { withApi } from "@/lib/api"
-import { authEnv, authEnabled, hasValidSession, SESSION_COOKIE } from "@/lib/auth/gate"
+import { devLoginEnabled, sessionUser } from "@/lib/auth/user"
 
 export async function GET(request: NextRequest) {
   return withApi(request, async () => {
-    const env = authEnv()
-    const enabled = authEnabled(env)
-    const authenticated = enabled && hasValidSession(request.cookies.get(SESSION_COOKIE)?.value, env)
-    return Response.json({ enabled, authenticated })
+    const user = await sessionUser(request)
+    return Response.json({
+      authenticated: Boolean(user),
+      user,
+      devLogin: devLoginEnabled(),
+    })
   })
 }

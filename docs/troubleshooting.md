@@ -2,19 +2,19 @@
 
 ## `scripts/doctor` says whisper.cpp is missing
 
-`scripts/setup-mac.sh` clones whisper.cpp into `vendor/whisper.cpp`, configures it with `-DGGML_METAL=ON`, and builds `whisper-cli`. If the binary is somewhere else, set **Whisper binary** and **Whisper model file** in Settings. The model file is `ggml-base.en.bin`, not the name `base` by itself.
+`scripts/setup-mac.sh` clones whisper.cpp into `vendor/whisper.cpp`, configures it with `-DGGML_METAL=ON`, and builds `whisper-cli`. If the binary is somewhere else, set **Whisper binary** and **Whisper model file** in Settings. The model file is `ggml-large-v3-turbo-q5_0.bin` (multilingual), not the name `large-v3-turbo` by itself. Avoid the English-only `.en` models for Hindi or Hinglish videos: they write invented English sentences over the speech.
 
 Metal applies on Apple Silicon. A Linux machine builds the CPU backend instead. The rest of the pipeline is the same.
 
 ## Download failed, or yt-dlp is missing
 
-Shortbay does not use browser cookies, and it does not try to bypass a private, age-restricted, or protected video. Install yt-dlp with Homebrew (`brew install yt-dlp`). If the video is yours but the download still fails, export the file yourself and use **Local file** on the Create page. The permission checkbox is required either way, and the confirmation text is stored with the video.
+Cleepsy does not use browser cookies, and it does not try to bypass a private, age-restricted, or protected video. Install yt-dlp with Homebrew (`brew install yt-dlp`). If the video is yours but the download still fails, export the file yourself and use **Local file** on the Create page. The permission checkbox is required either way, and the confirmation text is stored with the video.
 
 ## Ollama is not running
 
 Start it with `ollama serve`, then `ollama pull llama3.2:3b`. Settings lists whatever `ollama list` would show, via `http://127.0.0.1:11434`. The URL must stay on localhost.
 
-If Ollama is down or returns junk, Shortbay still ranks moments from speech density and labels those clips `heuristic`. That ranking is not a language-model judgment, and it is not a view prediction.
+If Ollama is down or returns junk, Cleepsy still ranks moments from speech density and labels those clips `heuristic`. That ranking is not a language-model judgment, and it is not a view prediction.
 
 ## whisper.cpp found no speech
 
@@ -35,13 +35,13 @@ Caption times come from whisper.cpp token offsets when the JSON includes them, o
 - Redirect URI must be exactly `http://127.0.0.1:43123/api/youtube/callback`.
 - The Google account must be a test user while the consent screen is in Testing.
 - `TOKEN_ENCRYPTION_KEY` must be set and at least 16 characters. If you change it, old tokens cannot be decrypted. Disconnect and connect again.
-- Shortbay binds to `127.0.0.1` only. Opening it through a LAN hostname is rejected.
+- Cleepsy binds to `127.0.0.1` only. Opening it through a LAN hostname is rejected.
 
 ## Upload stays private, or Google says the quota is gone
 
 An unverified OAuth app may be forced to private. That is expected until you audit the app, which this personal project does not require.
 
-`videos.insert` costs 1,600 units. The Publishing page shows the local counter. Google's counter is the real one; the local counter is there so you stop before burning the last units on a retry. A retry of the same rendered file will not insert a second video if the first insert returned an id, or if a search finds the `shortbay:<clip id>` marker in the description.
+`videos.insert` costs 1,600 units. The Publishing page shows the local counter. Google's counter is the real one; the local counter is there so you stop before burning the last units on a retry. A retry of the same rendered file will not insert a second video if the first insert returned an id, or if a search finds the `cleepsy:<clip id>` marker in the description.
 
 ## Not enough disk
 

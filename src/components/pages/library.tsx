@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/page"
 import { Textarea } from "@/components/ui/textarea"
 
 type Scores = {
@@ -35,7 +36,7 @@ type Clip = {
   scores: Scores
   reason: string
   engine: string
-  outputPath: string
+  outputKey: string
   error: string
   sourceTitle: string
 }
@@ -99,28 +100,59 @@ export function LibraryPage() {
     setClips((current) => current.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)))
   }
 
-  if (loading) return <p className="text-muted-foreground">Loading the library…</p>
-  if (error) return <p className="text-destructive">{error}</p>
+  if (loading) {
+    return (
+      <div className="animate-rise space-y-5" aria-busy="true" aria-label="Loading library">
+        <div className="space-y-2 border-b border-border pb-4">
+          <Skeleton className="h-3.5 w-16" />
+          <Skeleton className="h-8 w-44" />
+          <Skeleton className="h-4 w-full max-w-xl" />
+        </div>
+        {Array.from({ length: 2 }, (_, index) => (
+          <div key={index} className="grid gap-5 border border-border bg-card p-5 lg:grid-cols-[260px_1fr]">
+            <Skeleton className="aspect-[9/16] w-full" />
+            <div className="space-y-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-10 w-2/3" />
+              <div className="grid grid-cols-4 gap-3 pt-2">
+                <Skeleton className="h-6 w-full" />
+                <Skeleton className="h-6 w-full" />
+                <Skeleton className="h-6 w-full" />
+                <Skeleton className="h-6 w-full" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+  if (error) return <p className="border border-destructive bg-destructive/10 px-4 py-3 font-mono text-xs text-destructive">{error}</p>
 
   return (
-    <div className="space-y-5">
-      <header>
-        <h1 className="text-4xl" style={{ fontFamily: "var(--font-display)" }}>Clip library</h1>
+    <div className="animate-rise space-y-5">
+      <header className="border-b border-border pb-4">
+        <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
+          Library
+        </p>
+        <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
+          Clip library
+        </h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
           Review the cut, the wording, and the score breakdown. Nothing here is a guarantee that a Short will travel. Approve a clip when you would actually post it.
         </p>
       </header>
       {clips.length === 0 && (
         <Card>
-          <CardContent className="text-muted-foreground">
+          <CardContent className="text-sm text-muted-foreground">
             No clips yet. Generate some from a video you have permission to reuse.
           </CardContent>
         </Card>
       )}
-      <div className="grid gap-4">
+      <div className="grid gap-5">
         {clips.map((clip) => (
           <Card key={clip.id}>
-            <CardHeader>
+            <CardHeader className="border-b border-border pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>{clip.sourceTitle}</CardTitle>
                 <div className="flex gap-2">
@@ -129,12 +161,12 @@ export function LibraryPage() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="grid gap-4 lg:grid-cols-[280px_1fr]">
-              <div>
-                {clip.outputPath ? (
-                  <video className="aspect-[9/16] w-full rounded-lg bg-black" controls playsInline src={`/api/media/clips/${clip.id}`} />
+            <CardContent className="grid gap-5 lg:grid-cols-[260px_1fr]">
+              <div className="border border-border bg-black p-1">
+                {clip.outputKey ? (
+                  <video className="aspect-[9/16] w-full bg-black" controls playsInline src={`/api/media/clips/${clip.id}`} />
                 ) : (
-                  <div className="flex aspect-[9/16] items-center justify-center rounded-lg bg-muted text-center text-sm text-muted-foreground">
+                  <div className="flex aspect-[9/16] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
                     {clip.status === "failed" ? clip.error || "Render failed" : "Render in progress or not started"}
                   </div>
                 )}
@@ -150,24 +182,24 @@ export function LibraryPage() {
                   <LabelledNumber label="Start (sec)" value={clip.startSec} onChange={(startSec) => update(clip.id, { startSec })} />
                   <LabelledNumber label="End (sec)" value={clip.endSec} onChange={(endSec) => update(clip.id, { endSec })} />
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · model confidence {Math.round(clip.confidence * 100)} · {clip.reason}
+                <p className="border-l-2 border-primary pl-2.5 font-mono text-[11px] text-muted-foreground">
+                  {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · confidence {Math.round(clip.confidence * 100)}% · {clip.reason}
                 </p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border border-border bg-muted/35 p-3 sm:grid-cols-4">
                   {SCORE_LABELS.map((item) => (
                     <div key={item.key}>
-                      <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <div className="mb-1 flex justify-between font-mono text-[10px] tracking-[0.06em] text-muted-foreground uppercase">
                         <span>{item.label}</span>
-                        <span>{clip.scores[item.key] ?? "–"}</span>
+                        <span className="tabular-nums text-foreground">{clip.scores[item.key] ?? "–"}</span>
                       </div>
-                      <div className="h-1 overflow-hidden rounded bg-muted">
+                      <div className="h-1.5 overflow-hidden border border-border bg-background">
                         <div className="h-full bg-primary" style={{ width: `${Number(clip.scores[item.key] ?? 0)}%` }} />
                       </div>
                     </div>
                   ))}
                 </div>
-                {!clip.scores.energyMeasured && <p className="text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
-                <div className="flex flex-wrap gap-2">
+                {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
+                <div className="flex flex-wrap gap-2 pt-1">
                   <Button size="sm" onClick={() => save(clip)}>Save</Button>
                   <Button
                     size="sm"
@@ -183,7 +215,7 @@ export function LibraryPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!clip.outputPath}
+                    disabled={!clip.outputKey}
                     onClick={async () => {
                       await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
                       toast.success("Approved")
@@ -215,7 +247,7 @@ export function LibraryPage() {
 
 function LabelledNumber({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   return (
-    <label className="space-y-1 text-xs text-muted-foreground">
+    <label className="space-y-1.5 text-[13px] font-medium text-muted-foreground">
       {label}
       <Input type="number" step="0.1" value={value} onChange={(event) => onChange(Number(event.target.value))} />
     </label>

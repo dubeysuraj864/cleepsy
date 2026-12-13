@@ -1,32 +1,30 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
+import { youtubeConnection } from "@/lib/youtube/google"
 import { prisma } from "@/lib/db"
 import { getSettings, publicSettings } from "@/lib/settings/store"
-import { diskStatus, ensureStorage, resolveStorageDir } from "@/lib/storage/disk"
-import { toolReport } from "@/lib/system/doctor"
+import { workerHealth } from "@/lib/queue/heartbeat"
 
 export async function GET(request: NextRequest) {
-  return withApi(request, async () => {
-    const settings = await getSettings(prisma)
-    const storage = await ensureStorage(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR))
+  return withUser(request, async (user) => {
+    const settings = await getSettings(prisma, user.id)
     const [sources, clips, pendingApprovals, scheduled, published, activeJobs, recent] = await Promise.all([
-      prisma.sourceVideo.count(),
-      prisma.clip.count(),
-      prisma.clip.count({ where: { status: "ready" } }),
-      prisma.upload.count({ where: { status: "scheduled" } }),
-      prisma.upload.count({ where: { status: "uploaded" } }),
+      prisma.sourceVideo.count({ where: { userId: user.id } }),
+      prisma.clip.count({ where: { userId: user.id } }),
+      prisma.clip.count({ where: { userId: user.id, status: "ready" } }),
+      prisma.upload.count({ where: { userId: user.id, status: "scheduled" } }),
+      prisma.upload.count({ where: { userId: user.id, status: "uploaded" } }),
       prisma.job.findMany({
-        where: { status: { in: ["pending", "running"] } },
+        where: { userId: user.id, status: { in: ["pending", "running"] } },
         orderBy: { createdAt: "desc" },
         take: 6,
       }),
-      prisma.clip.findMany({ orderBy: { createdAt: "desc" }, take: 5, include: { sourceVideo: true } }),
+      prisma.clip.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 10, include: { sourceVideo: true } }),
     ])
-    const token = await prisma.oauthToken.findUnique({ where: { id: "default" } })
+    const token = await youtubeConnection(prisma, user.id)
     return Response.json({
       counts: { sources, clips, pendingApprovals, scheduled, published },
-      disk: diskStatus(storage.root, settings.diskWarnThresholdGb),
       activeJobs,
       recentClips: recent.map((clip) => ({
         id: clip.id,
@@ -36,14 +34,16 @@ export async function GET(request: NextRequest) {
         endSec: clip.endSec,
         confidence: clip.confidence,
         sourceTitle: clip.sourceVideo.title,
+        rendered: Boolean(clip.outputKey),
       })),
       youtube: {
-        connected: Boolean(token),
+        connected: Boolean(token && settings.youtubeChannelId),
         channelTitle: settings.youtubeChannelTitle,
         channelId: settings.youtubeChannelId,
       },
-      tools: toolReport(settings),
+      ...(await workerHealth(prisma)),
       settings: publicSettings(settings),
+      user,
     })
   })
 }

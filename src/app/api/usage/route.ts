@@ -1,0 +1,63 @@
+import type { NextRequest } from "next/server"
+
+import { withUser } from "@/lib/auth/user"
+import { usageSummary } from "@/lib/billing/plan"
+import { QUOTA_COSTS } from "@/lib/constants"
+import { prisma } from "@/lib/db"
+import { PRICING } from "@/lib/site"
+import { getSettings } from "@/lib/settings/store"
+import { storageContext } from "@/lib/storage/context"
+import { diskStatus } from "@/lib/storage/disk"
+import { quotaDay } from "@/lib/youtube/policy"
+
+/** Plan limits plus lifetime activity, for the usage panel in the sidebar. */
+export async function GET(request: NextRequest) {
+  return withUser(request, async (user) => {
+    const [usage, videos, sourceSeconds, clips, rendered, published, scheduled, activeJobs] = await Promise.all([
+      usageSummary(prisma, user.id),
+      prisma.sourceVideo.count({ where: { userId: user.id } }),
+      prisma.sourceVideo.aggregate({ where: { userId: user.id }, _sum: { durationSec: true } }),
+      prisma.clip.count({ where: { userId: user.id } }),
+      prisma.clip.count({ where: { userId: user.id, outputKey: { not: "" } } }),
+      prisma.upload.count({ where: { userId: user.id, status: "published" } }),
+      prisma.upload.count({ where: { userId: user.id, status: { in: ["pending", "uploading"] } } }),
+      prisma.job.count({ where: { userId: user.id, status: { in: ["pending", "running"] } } }),
+    ])
+    // Limits that apply even when billing is off: disk space and YouTube's daily quota.
+    const [settings, { local }, allMinutes, allReels] = await Promise.all([
+      getSettings(prisma, user.id),
+      storageContext(prisma),
+      prisma.usageEvent.aggregate({ where: { userId: user.id, kind: "source_minutes" }, _sum: { amount: true } }),
+      prisma.usageEvent.count({ where: { userId: user.id, kind: "reel" } }),
+    ])
+    const disk = diskStatus(local.root, settings.diskWarnThresholdGb)
+    const quotaUsed = settings.quotaDay === quotaDay(new Date()) ? settings.quotaUnitsUsed : 0
+    const quotaLeft = Math.max(0, settings.quotaLimit - quotaUsed)
+    const minutesUsed = allMinutes._sum.amount ?? 0
+    return Response.json({
+      ...usage,
+      disk: { freeBytes: disk.freeBytes, warn: disk.warn, blocked: disk.blocked },
+      youtube: {
+        connected: Boolean(settings.youtubeChannelId),
+        unitsUsed: quotaUsed,
+        unitsLimit: settings.quotaLimit,
+        uploadsLeft: Math.floor(quotaLeft / QUOTA_COSTS.videosInsert),
+        uploadsLimit: Math.floor(settings.quotaLimit / QUOTA_COSTS.videosInsert),
+      },
+      /** What the Free plan would leave, so the limits can be seen while billing is off. */
+      freePlan: {
+        sourceMinutes: { used: minutesUsed, limit: PRICING.freeSourceMinutes, remaining: Math.max(0, PRICING.freeSourceMinutes - minutesUsed) },
+        reels: { used: allReels, limit: PRICING.freeReels, remaining: Math.max(0, PRICING.freeReels - allReels) },
+      },
+      totals: {
+        videos,
+        sourceMinutes: Math.round((sourceSeconds._sum.durationSec ?? 0) / 60),
+        clips,
+        rendered,
+        published,
+        scheduled,
+        activeJobs,
+      },
+    })
+  })
+}

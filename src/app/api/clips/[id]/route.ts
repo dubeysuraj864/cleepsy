@@ -1,16 +1,15 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { HttpError, readJson } from "@/lib/http"
 import { normalizeHashtags } from "@/lib/highlights/parse"
-import { getSettings } from "@/lib/settings/store"
-import { removeIfInside, resolveStorageDir } from "@/lib/storage/disk"
+import { storageContext } from "@/lib/storage/context"
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const { id } = await context.params
-    const clip = await prisma.clip.findUnique({ where: { id } })
+    const clip = await prisma.clip.findFirst({ where: { id, userId: user.id } })
     if (!clip) throw new HttpError(404, "Clip not found.")
     const body = await readJson<{
       title?: string
@@ -32,7 +31,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     data.endSec = end
     if (start !== clip.startSec || end !== clip.endSec) {
       data.status = "candidate"
-      data.outputPath = ""
+      data.outputKey = ""
     }
     const updated = await prisma.clip.update({ where: { id }, data })
     return Response.json({ clip: updated })
@@ -40,13 +39,13 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
 }
 
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const { id } = await context.params
-    const clip = await prisma.clip.findUnique({ where: { id } })
+    const clip = await prisma.clip.findFirst({ where: { id, userId: user.id } })
     if (!clip) throw new HttpError(404, "Clip not found.")
-    const settings = await getSettings(prisma)
-    if (clip.outputPath) {
-      await removeIfInside(resolveStorageDir(settings.storageDir, process.env.STORAGE_DIR), clip.outputPath).catch(() => undefined)
+    if (clip.outputKey) {
+      const { store } = await storageContext(prisma)
+      await store.delete(clip.outputKey).catch(() => undefined)
     }
     await prisma.clip.delete({ where: { id } })
     return Response.json({ ok: true })

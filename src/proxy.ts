@@ -20,7 +20,7 @@ export function proxy(request: NextRequest) {
       )
     case "misconfigured":
       return NextResponse.json(
-        { error: "APP_PASSWORD_HASH is set but SESSION_SECRET is missing. Run npm run set-password." },
+        { error: "SESSION_SECRET is missing or shorter than 16 characters. Set it in .env.local." },
         { status: 503 },
       )
     case "unauthorized":

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { spawnSync } from "node:child_process"
 
+import { aiModelName, aiProvider } from "../ai/provider"
 import { resolveWhisperBinary, resolveWhisperModel } from "../whisper/whisper"
 
 function version(bin: string, args: string[]) {
@@ -16,7 +17,14 @@ export function toolReport(settings?: { whisperBinaryPath?: string; whisperModel
     ffmpeg: version("ffmpeg", ["-version"]),
     ffprobe: version("ffprobe", ["-version"]),
     ytdlp: version("yt-dlp", ["--version"]),
-    ollama: version("ollama", ["--version"]),
+    ollama: aiProvider() === "ollama" ? version("ollama", ["--version"]) : null,
+    /** Which AI picks moments, e.g. "claude · claude-opus-5-5", or null if it can't run. */
+    ai:
+      aiProvider() === "claude"
+        ? process.env.ANTHROPIC_API_KEY?.trim()
+          ? `claude · ${aiModelName()}`
+          : null
+        : version("ollama", ["--version"]) ? "ollama" : null,
     whisperBinary: existsSync(whisperBinary) ? whisperBinary : null,
     whisperModel: existsSync(whisperModel) ? whisperModel : null,
     node: process.version,

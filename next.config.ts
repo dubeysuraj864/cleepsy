@@ -8,6 +8,7 @@ const allowedDevOrigins = (process.env.ALLOWED_HOSTS || "")
 
 const nextConfig: NextConfig = {
   allowedDevOrigins,
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
   serverExternalPackages: ["@prisma/client", "prisma", "googleapis"],

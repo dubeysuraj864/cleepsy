@@ -20,7 +20,7 @@ const segments: Segment[] = [
   { start: 8, end: 12, text: "We won the whole thing." },
 ]
 
-const dirPromise = mkdtemp(path.join(tmpdir(), "shortbay-e2e-"))
+const dirPromise = mkdtemp(path.join(tmpdir(), "cleepsy-e2e-"))
 
 afterAll(async () => {
   const dir = await dirPromise

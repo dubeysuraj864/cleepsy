@@ -24,7 +24,7 @@ export function createRateLimiter(limit: number, windowMs: number) {
   }
 }
 
-const globalKey = Symbol.for("shortbay.loginLimiter")
+const globalKey = Symbol.for("cleepsy.loginLimiter")
 type WithLimiter = typeof globalThis & { [globalKey]?: ReturnType<typeof createRateLimiter> }
 
 export function loginLimiter() {

@@ -170,3 +170,22 @@ describe("detection", () => {
     expect(JSON.stringify(clips)).not.toMatch(/viral/i)
   })
 })
+
+describe("sentence-start snapping", () => {
+  const spoken: Segment[] = [
+    { start: 0, end: 4, text: "First idea ends here." },
+    { start: 4, end: 8, text: "Here is the bold claim" },
+    { start: 8, end: 12, text: "that everyone gets wrong." },
+    { start: 12, end: 20, text: "And the payoff lands." },
+  ]
+  it("moves a mid-sentence start back to where the sentence begins", () => {
+    const snapped = snapRange(8.5, 20, spoken, 10, 30)
+    expect(snapped.start).toBe(4)
+  })
+
+  it("does not move back when that would push the clip past max and cut the payoff", () => {
+    const snapped = snapRange(8.5, 20, spoken, 10, 14)
+    expect(snapped.end).toBe(20)
+    expect(snapped.end - snapped.start).toBeLessThanOrEqual(14)
+  })
+})

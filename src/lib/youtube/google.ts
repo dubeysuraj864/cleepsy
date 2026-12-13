@@ -5,15 +5,24 @@ import { google } from "googleapis"
 import { YOUTUBE_SCOPES } from "../constants"
 import { decryptString, encryptString, requireEncryptionKey } from "../crypto/secret"
 import type { PrismaClient } from "@prisma/client"
-import { getSettings } from "../settings/store"
+import { getServerSettings } from "../settings/store"
 import type { InsertVideoInput, YoutubeClient } from "./service"
 
 export function redirectUri() {
-  return process.env.GOOGLE_REDIRECT_URI || `http://127.0.0.1:${process.env.APP_PORT || 43123}/api/youtube/callback`
+  if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI
+  const base = (process.env.APP_URL || `http://127.0.0.1:${process.env.APP_PORT || 43123}`).replace(/\/$/, "")
+  return `${base}/api/youtube/callback`
+}
+
+const YOUTUBE = "youtube"
+const connectionKey = (userId: string) => ({ userId_platform: { userId, platform: YOUTUBE } })
+
+export function youtubeConnection(db: PrismaClient, userId: string) {
+  return db.platformConnection.findUnique({ where: connectionKey(userId) })
 }
 
 export async function googleCredentials(db: PrismaClient) {
-  const settings = await getSettings(db)
+  const settings = await getServerSettings(db)
   const clientId = process.env.GOOGLE_CLIENT_ID || settings.googleClientId
   let clientSecret = process.env.GOOGLE_CLIENT_SECRET || ""
   if (!clientSecret && settings.googleClientSecretEnc) {
@@ -31,18 +40,20 @@ export function oauthClient(clientId: string, clientSecret: string) {
 
 export async function saveTokens(
   db: PrismaClient,
+  userId: string,
   tokens: { access_token?: string | null; refresh_token?: string | null; expiry_date?: number | null; scope?: string | null; token_type?: string | null },
 ) {
   const key = requireEncryptionKey()
-  const current = await db.oauthToken.findUnique({ where: { id: "default" } })
+  const current = await youtubeConnection(db, userId)
   const access = tokens.access_token || (current ? decryptString(current.accessTokenEnc, key) : "")
   const refresh =
     tokens.refresh_token || (current?.refreshTokenEnc ? decryptString(current.refreshTokenEnc, key) : "")
   if (!access) throw new Error("Google did not return an access token.")
-  await db.oauthToken.upsert({
-    where: { id: "default" },
+  await db.platformConnection.upsert({
+    where: connectionKey(userId),
     create: {
-      id: "default",
+      userId,
+      platform: YOUTUBE,
       accessTokenEnc: encryptString(access, key),
       refreshTokenEnc: refresh ? encryptString(refresh, key) : "",
       expiryEpochMs: String(tokens.expiry_date ?? 0),
@@ -59,9 +70,9 @@ export async function saveTokens(
   })
 }
 
-export async function authorizedClient(db: PrismaClient) {
+export async function authorizedClient(db: PrismaClient, userId: string) {
   const { clientId, clientSecret } = await googleCredentials(db)
-  const row = await db.oauthToken.findUnique({ where: { id: "default" } })
+  const row = await youtubeConnection(db, userId)
   if (!row) throw new Error("YouTube is not connected.")
   const key = requireEncryptionKey()
   const auth = oauthClient(clientId, clientSecret)
@@ -73,15 +84,15 @@ export async function authorizedClient(db: PrismaClient) {
     scope: row.scope,
   })
   auth.on("tokens", (tokens) => {
-    void saveTokens(db, tokens).catch(() => {
+    void saveTokens(db, userId, tokens).catch(() => {
       /* refreshed tokens are persisted on the next successful call path */
     })
   })
   return auth
 }
 
-export async function youtubeApi(db: PrismaClient): Promise<YoutubeClient> {
-  const auth = await authorizedClient(db)
+export async function youtubeApi(db: PrismaClient, userId: string): Promise<YoutubeClient> {
+  const auth = await authorizedClient(db, userId)
   const youtube = google.youtube({ version: "v3", auth })
   return {
     async insertVideo(input: InsertVideoInput) {
@@ -120,8 +131,8 @@ export async function youtubeApi(db: PrismaClient): Promise<YoutubeClient> {
   }
 }
 
-export async function listMyChannels(db: PrismaClient) {
-  const auth = await authorizedClient(db)
+export async function listMyChannels(db: PrismaClient, userId: string) {
+  const auth = await authorizedClient(db, userId)
   const youtube = google.youtube({ version: "v3", auth })
   const response = await youtube.channels.list({ part: ["snippet"], mine: true, maxResults: 10 })
   return (response.data.items ?? []).map((item) => ({
@@ -130,8 +141,15 @@ export async function listMyChannels(db: PrismaClient) {
   })).filter((item) => item.id)
 }
 
-export async function revokeLocalConnection(db: PrismaClient) {
-  const row = await db.oauthToken.findUnique({ where: { id: "default" } })
+export async function setYoutubeChannel(db: PrismaClient, userId: string, channel: { id: string; title: string }) {
+  await db.platformConnection.update({
+    where: connectionKey(userId),
+    data: { accountId: channel.id, accountName: channel.title },
+  })
+}
+
+export async function revokeLocalConnection(db: PrismaClient, userId: string) {
+  const row = await youtubeConnection(db, userId)
   if (row) {
     try {
       const key = requireEncryptionKey()
@@ -147,9 +165,5 @@ export async function revokeLocalConnection(db: PrismaClient) {
       /* local disconnect still proceeds */
     }
   }
-  await db.oauthToken.deleteMany({ where: { id: "default" } })
-  await db.appSetting.update({
-    where: { id: "default" },
-    data: { youtubeChannelId: "", youtubeChannelTitle: "" },
-  }).catch(() => undefined)
+  await db.platformConnection.deleteMany({ where: { userId, platform: YOUTUBE } })
 }

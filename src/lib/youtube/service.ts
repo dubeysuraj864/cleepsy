@@ -20,6 +20,7 @@ export type YoutubeClient = {
 }
 
 export type UploadRequest = {
+  userId: string
   clipId: string
   idempotencyKey: string
   filePath: string
@@ -79,6 +80,7 @@ export async function performUpload(db: PrismaClient, client: YoutubeClient, req
     try {
       row = await db.upload.create({
         data: {
+          userId: request.userId,
           clipId: request.clipId,
           idempotencyKey: request.idempotencyKey,
           privacy: request.publishAt ? "private" : request.privacy,

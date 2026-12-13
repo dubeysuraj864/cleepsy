@@ -179,9 +179,9 @@ export function liveRecordMinutes(): number {
 
 export function downloadFailureMessage(detail = ""): string {
   if (isBotCheckError(detail)) {
-    return "YouTube blocked this automated download (bot check). Shortbay will not use cookies or bypass access controls. Try again in a few minutes, or upload a file you already have permission to use."
+    return "YouTube blocked this automated download (bot check). Cleepsy will not use cookies or bypass access controls. Try again in a few minutes, or upload a file you already have permission to use."
   }
-  return "Download failed. If this video is private, age-restricted, region-locked, or protected, Shortbay will not bypass that. Upload a file you already have permission to use."
+  return "Download failed. If this video is private, age-restricted, region-locked, or protected, Cleepsy will not bypass that. Upload a file you already have permission to use."
 }
 
 const BLOCKED_FLAGS = ["--cookies-from-browser", "--cookies", "--allow-unplayable-formats", "--embed-subs"]

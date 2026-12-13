@@ -1,11 +1,35 @@
-import type { PrismaClient } from "@prisma/client"
+import type { AppSetting, PrismaClient, UserSetting } from "@prisma/client"
 
 import { encryptString } from "../crypto/secret"
-import { PermanentError } from "../http"
+import { HttpError, PermanentError } from "../http"
 
 const PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"]
 
-export async function getSettings(db: PrismaClient) {
+/** Keys only an admin may change: they affect the whole server. */
+export const SERVER_KEYS = new Set([
+  "ollamaModel",
+  "ollamaBaseUrl",
+  "whisperModelPath",
+  "whisperBinaryPath",
+  "whisperThreads",
+  "ffmpegCrf",
+  "ffmpegPreset",
+  "videoEncoder",
+  "maxFfmpegConcurrency",
+  "storageDir",
+  "deleteSourcesAfterSuccess",
+  "diskWarnThresholdGb",
+  "googleClientId",
+  "googleClientSecret",
+  "clearGoogleClientSecret",
+  "quotaLimit",
+])
+
+type UserPrefs = Omit<UserSetting, "userId" | "updatedAt">
+export type Settings = AppSetting &
+  UserPrefs & { userId: string | null; youtubeChannelId: string; youtubeChannelTitle: string }
+
+export async function getServerSettings(db: PrismaClient): Promise<AppSetting> {
   const existing = await db.appSetting.findUnique({ where: { id: "default" } })
   if (existing) return existing
   // Several requests can hit a fresh database at once; upsert avoids the
@@ -16,6 +40,65 @@ export async function getSettings(db: PrismaClient) {
     if ((error as { code?: string })?.code !== "P2002") throw error
     return db.appSetting.findUniqueOrThrow({ where: { id: "default" } })
   }
+}
+
+export async function getUserSettings(db: PrismaClient, userId: string): Promise<UserSetting> {
+  const existing = await db.userSetting.findUnique({ where: { userId } })
+  if (existing) return existing
+  try {
+    return await db.userSetting.upsert({ where: { userId }, create: { userId }, update: {} })
+  } catch (error) {
+    if ((error as { code?: string })?.code !== "P2002") throw error
+    return db.userSetting.findUniqueOrThrow({ where: { userId } })
+  }
+}
+
+/**
+ * Server config merged with one user's preferences and YouTube channel.
+ * Without a user (server jobs) the preferences are the schema defaults.
+ */
+export async function getSettings(db: PrismaClient, userId: string | null = null): Promise<Settings> {
+  const server = await getServerSettings(db)
+  if (!userId) {
+    const defaults = { userId: "" } as UserSetting
+    return { ...server, ...prefsOf({ ...DEFAULT_PREFS, ...defaults }), userId: null, youtubeChannelId: "", youtubeChannelTitle: "" }
+  }
+  const [prefs, youtube] = await Promise.all([
+    getUserSettings(db, userId),
+    db.platformConnection.findUnique({ where: { userId_platform: { userId, platform: "youtube" } } }),
+  ])
+  return {
+    ...server,
+    ...prefsOf(prefs),
+    userId,
+    youtubeChannelId: youtube?.accountId || "",
+    youtubeChannelTitle: youtube?.accountName || "",
+  }
+}
+
+function prefsOf(row: UserSetting): UserPrefs {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { userId, updatedAt, ...prefs } = row
+  return prefs
+}
+
+const DEFAULT_PREFS: Omit<UserSetting, "userId"> = {
+  clipsPerVideo: 5,
+  minDurationSec: 20,
+  maxDurationSec: 45,
+  cropMode: "blur",
+  subtitlesEnabled: true,
+  autoMetadata: true,
+  publishFrequency: "manual",
+  scheduleTime: "18:00",
+  defaultPrivacy: "private",
+  manualReview: true,
+  allowUnattendedPublic: false,
+  unattendedPublicConfirmedAt: null,
+  hasConfirmedFirstPublic: false,
+  youtubeCategoryId: "20",
+  lastAutoPublishDay: "",
+  updatedAt: new Date(0),
 }
 
 function loopbackUrl(value: string): string {
@@ -42,7 +125,7 @@ function hhmm(value: string): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`
 }
 
-export function publicSettings(row: Awaited<ReturnType<typeof getSettings>>) {
+export function publicSettings(row: Settings) {
   return {
     ollamaModel: row.ollamaModel,
     ollamaBaseUrl: row.ollamaBaseUrl,
@@ -81,8 +164,20 @@ export function publicSettings(row: Awaited<ReturnType<typeof getSettings>>) {
   }
 }
 
-export async function updateSettings(db: PrismaClient, patch: Record<string, unknown>) {
-  const current = await getSettings(db)
+export async function updateSettings(
+  db: PrismaClient,
+  user: { id: string; role: string },
+  patch: Record<string, unknown>,
+) {
+  const current = await getSettings(db, user.id)
+  const isAdmin = user.role === "admin"
+  for (const key of Object.keys(patch)) {
+    if (!SERVER_KEYS.has(key)) continue
+    const unchanged =
+      key === "googleClientSecret" ? !String(patch[key] ?? "").trim() : key === "clearGoogleClientSecret" ? patch[key] !== true : patch[key] === (current as Record<string, unknown>)[key]
+    if (unchanged) delete patch[key]
+    else if (!isAdmin) throw new HttpError(403, "Only an admin can change server settings.")
+  }
   const data: Record<string, unknown> = {}
   const num = (key: string, min: number, max: number) => {
     if (patch[key] === undefined) return
@@ -171,5 +266,15 @@ export async function updateSettings(db: PrismaClient, patch: Record<string, unk
   const max = Number(data.maxDurationSec ?? current.maxDurationSec)
   if (min >= max) throw new PermanentError("Minimum duration must be shorter than the maximum.")
 
-  return db.appSetting.update({ where: { id: "default" }, data })
+  num("quotaLimit", 0, 1_000_000)
+
+  const serverData: Record<string, unknown> = {}
+  const userData: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(data)) {
+    if (SERVER_KEYS.has(key) || key === "googleClientSecretEnc") serverData[key] = value
+    else userData[key] = value
+  }
+  if (Object.keys(serverData).length) await db.appSetting.update({ where: { id: "default" }, data: serverData })
+  if (Object.keys(userData).length) await db.userSetting.update({ where: { userId: user.id }, data: userData })
+  return getSettings(db, user.id)
 }

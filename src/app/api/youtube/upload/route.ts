@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
+import { youtubeConnection } from "@/lib/youtube/google"
 import { prisma } from "@/lib/db"
 import { HttpError, readJson } from "@/lib/http"
 import { enqueueJob } from "@/lib/queue/store"
@@ -8,7 +9,7 @@ import { getSettings } from "@/lib/settings/store"
 import { assertPublicAllowed, normalizePrivacy } from "@/lib/youtube/policy"
 
 export async function POST(request: NextRequest) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const body = await readJson<{
       clipId?: string
       privacy?: string
@@ -16,11 +17,11 @@ export async function POST(request: NextRequest) {
       confirmPublic?: boolean
     }>(request)
     if (!body.clipId) throw new HttpError(400, "Choose a clip to upload.")
-    const clip = await prisma.clip.findUnique({ where: { id: body.clipId } })
-    if (!clip?.outputPath) throw new HttpError(400, "Render the clip before uploading it.")
-    const token = await prisma.oauthToken.findUnique({ where: { id: "default" } })
+    const clip = await prisma.clip.findFirst({ where: { id: body.clipId, userId: user.id } })
+    if (!clip?.outputKey) throw new HttpError(400, "Render the clip before uploading it.")
+    const token = await youtubeConnection(prisma, user.id)
     if (!token) throw new HttpError(400, "Connect YouTube before uploading.")
-    const settings = await getSettings(prisma)
+    const settings = await getSettings(prisma, user.id)
     const privacy = normalizePrivacy(body.privacy || settings.defaultPrivacy)
     const gate = assertPublicAllowed({
       privacy,

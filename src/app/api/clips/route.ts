@@ -1,13 +1,13 @@
 import type { NextRequest } from "next/server"
 
-import { withApi } from "@/lib/api"
+import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 
 export async function GET(request: NextRequest) {
-  return withApi(request, async () => {
+  return withUser(request, async (user) => {
     const status = request.nextUrl.searchParams.get("status")
     const clips = await prisma.clip.findMany({
-      where: status ? { status } : undefined,
+      where: status ? { userId: user.id, status } : { userId: user.id },
       orderBy: { createdAt: "desc" },
       include: { sourceVideo: true, uploads: { orderBy: { createdAt: "desc" }, take: 1 } },
     })
