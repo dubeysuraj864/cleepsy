@@ -12,7 +12,7 @@ type Usage = {
   subscription: { periodEnd: string | null }
   sourceMinutes: Meter
   reels: Meter
-  disk: { freeBytes: number; warn: boolean; blocked: boolean }
+  disk: { freeBytes: number | null; warn: boolean; blocked: boolean }
   youtube: { connected: boolean; unitsUsed: number; unitsLimit: number; uploadsLeft: number; uploadsLimit: number }
   freePlan: { sourceMinutes: Meter; reels: Meter }
   totals: {
@@ -28,7 +28,8 @@ type Usage = {
 
 const PLAN_LABEL: Record<Usage["plan"], string> = { free: "Free", pro: "Pro", unlimited: "Local" }
 
-function gb(bytes: number) {
+function gb(bytes: number | null) {
+  if (bytes === null) return "Worker offline"
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`
 }
 

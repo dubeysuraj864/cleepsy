@@ -5,9 +5,8 @@ import { usageSummary } from "@/lib/billing/plan"
 import { QUOTA_COSTS } from "@/lib/constants"
 import { prisma } from "@/lib/db"
 import { PRICING } from "@/lib/site"
+import { workerHealth } from "@/lib/queue/heartbeat"
 import { getSettings } from "@/lib/settings/store"
-import { storageContext } from "@/lib/storage/context"
-import { diskStatus } from "@/lib/storage/disk"
 import { quotaDay } from "@/lib/youtube/policy"
 
 /** Plan limits plus lifetime activity, for the usage panel in the sidebar. */
@@ -23,14 +22,16 @@ export async function GET(request: NextRequest) {
       prisma.upload.count({ where: { userId: user.id, status: { in: ["pending", "uploading"] } } }),
       prisma.job.count({ where: { userId: user.id, status: { in: ["pending", "running"] } } }),
     ])
-    // Limits that apply even when billing is off: disk space and YouTube's daily quota.
-    const [settings, { local }, allMinutes, allReels] = await Promise.all([
+    // Limits that apply even when billing is off: worker disk space and YouTube's daily quota.
+    const [settings, health, allMinutes, allReels] = await Promise.all([
       getSettings(prisma, user.id),
-      storageContext(prisma),
+      workerHealth(prisma),
       prisma.usageEvent.aggregate({ where: { userId: user.id, kind: "source_minutes" }, _sum: { amount: true } }),
       prisma.usageEvent.count({ where: { userId: user.id, kind: "reel" } }),
     ])
-    const disk = diskStatus(local.root, settings.diskWarnThresholdGb)
+    const disk = health.disk
+      ? { freeBytes: health.disk.freeBytes, warn: health.disk.warn, blocked: health.disk.blocked }
+      : { freeBytes: null, warn: false, blocked: false }
     const quotaUsed = settings.quotaDay === quotaDay(new Date()) ? settings.quotaUnitsUsed : 0
     const quotaLeft = Math.max(0, settings.quotaLimit - quotaUsed)
     const minutesUsed = allMinutes._sum.amount ?? 0
