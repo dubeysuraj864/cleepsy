@@ -1,12 +1,13 @@
 import { createReadStream, createWriteStream } from "node:fs"
 import { copyFile, mkdir, rename, rm, stat } from "node:fs/promises"
 import path from "node:path"
-import type { Readable } from "node:stream"
+import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3"
 import { Upload } from "@aws-sdk/lib-storage"
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
+import { BlobNotFoundError, del, get, head, issueSignedToken, presignUrl, put } from "@vercel/blob"
 
 import { assertInside } from "./disk"
 
@@ -21,7 +22,7 @@ import { assertInside } from "./disk"
  *   short-lived signed URLs.
  */
 export interface BlobStore {
-  readonly kind: "local" | "r2"
+  readonly kind: "local" | "r2" | "blob"
   /** Stores a local file under key. With the local store a file already at the key's path is left alone. */
   putFile(key: string, filePath: string, contentType?: string): Promise<void>
   /** Stores a stream under key (browser uploads). */
@@ -192,13 +193,96 @@ export class R2BlobStore implements BlobStore {
   }
 }
 
+export class VercelBlobStore implements BlobStore {
+  readonly kind = "blob" as const
+  private readonly token: string
+
+  constructor(token: string) {
+    if (!token) throw new Error("STORAGE_DRIVER=blob needs BLOB_READ_WRITE_TOKEN.")
+    this.token = token
+  }
+
+  localPath() {
+    return null
+  }
+
+  async putFile(key: string, filePath: string, contentType = "video/mp4") {
+    await this.putStream(key, createReadStream(filePath), contentType)
+  }
+
+  async putStream(key: string, body: Readable, contentType = "video/mp4") {
+    await put(assertKey(key), body, {
+      access: "private",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      multipart: true,
+      contentType,
+      token: this.token,
+    })
+  }
+
+  async fetchToFile(key: string, cacheDir: string) {
+    const target = cachePath(key, cacheDir)
+    const cached = await stat(target).catch(() => null)
+    if (cached && cached.size > 0) return target
+    await mkdir(cacheDir, { recursive: true })
+    const response = await get(assertKey(key), { access: "private", token: this.token })
+    if (!response?.stream) throw new Error(`Vercel Blob returned no body for ${key}.`)
+    const partial = `${target}.part`
+    await pipeline(Readable.fromWeb(response.stream as unknown as import("node:stream/web").ReadableStream), createWriteStream(partial))
+    await rename(partial, target)
+    return target
+  }
+
+  async exists(key: string) {
+    try {
+      await head(assertKey(key), { token: this.token })
+      return true
+    } catch (error) {
+      if (error instanceof BlobNotFoundError) return false
+      throw error
+    }
+  }
+
+  async delete(key: string) {
+    await del(assertKey(key), { token: this.token })
+  }
+
+  async signedUrl(key: string, options?: { expiresInSec?: number; downloadName?: string }) {
+    const cleanKey = assertKey(key)
+    const ttlSec = Math.min(Math.max(options?.expiresInSec ?? 3600, 60), 7 * 24 * 3600)
+    const validUntil = Date.now() + ttlSec * 1000
+    const issued = await issueSignedToken({
+      pathname: cleanKey,
+      operations: ["get"],
+      validUntil,
+      token: this.token,
+    })
+    const { presignedUrl } = await presignUrl(issued, {
+      operation: "get",
+      pathname: cleanKey,
+      access: "private",
+      validUntil,
+    })
+    if (options?.downloadName) {
+      const url = new URL(presignedUrl)
+      url.searchParams.set("download", "1")
+      return url.toString()
+    }
+    return presignedUrl
+  }
+}
+
 /** Where a remote object is cached on a worker. A worker that just produced a file can move it here to skip a download. */
 export function cachePath(key: string, cacheDir: string) {
   return path.join(cacheDir, assertKey(key).replaceAll("/", "__"))
 }
 
-export function storageDriver(env: NodeJS.ProcessEnv = process.env): "local" | "r2" {
-  return (env.STORAGE_DRIVER || "").trim().toLowerCase() === "r2" ? "r2" : "local"
+export function storageDriver(env: NodeJS.ProcessEnv = process.env): "local" | "r2" | "blob" {
+  const raw = (env.STORAGE_DRIVER || "").trim().toLowerCase()
+  if (raw === "r2") return "r2"
+  if (raw === "blob" || raw === "vercel-blob") return "blob"
+  return "local"
 }
 
 const globalStore = globalThis as unknown as { cleepsyBlobStore?: { key: string; store: BlobStore } }
@@ -206,7 +290,7 @@ const globalStore = globalThis as unknown as { cleepsyBlobStore?: { key: string;
 /** The configured store. localRoot is the storage directory (local store and worker cache). */
 export function blobStore(localRoot: string, env: NodeJS.ProcessEnv = process.env): BlobStore {
   const driver = storageDriver(env)
-  const cacheKey = `${driver}:${localRoot}:${env.R2_BUCKET || ""}`
+  const cacheKey = `${driver}:${localRoot}:${env.R2_BUCKET || ""}:${Boolean(env.BLOB_READ_WRITE_TOKEN)}`
   if (globalStore.cleepsyBlobStore?.key === cacheKey) return globalStore.cleepsyBlobStore.store
   let store: BlobStore
   if (driver === "r2") {
@@ -220,6 +304,8 @@ export function blobStore(localRoot: string, env: NodeJS.ProcessEnv = process.en
       accessKeyId: env.R2_ACCESS_KEY_ID!,
       secretAccessKey: env.R2_SECRET_ACCESS_KEY!,
     })
+  } else if (driver === "blob") {
+    store = new VercelBlobStore(env.BLOB_READ_WRITE_TOKEN || "")
   } else {
     store = new LocalBlobStore(localRoot)
   }
@@ -227,9 +313,9 @@ export function blobStore(localRoot: string, env: NodeJS.ProcessEnv = process.en
   return store
 }
 
-/** Retention in hours; 0 means keep. Hosted (r2) defaults: sources 24 h, renders 30 days. */
+/** Retention in hours; 0 means keep. Hosted (r2/blob) defaults: sources 24 h, renders 30 days. */
 export function retentionHours(env: NodeJS.ProcessEnv = process.env) {
-  const hosted = storageDriver(env) === "r2"
+  const hosted = storageDriver(env) !== "local"
   const num = (value: string | undefined, fallback: number) => {
     if (value === undefined || value.trim() === "") return fallback
     const parsed = Number(value)
