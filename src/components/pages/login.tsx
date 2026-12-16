@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
 const ERRORS: Record<string, string> = {
+  "invite-required": "Enter your invite code first.",
   "google-not-configured": "Google sign-in isn't set up on this server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
   "google-cancelled": "Sign-in was cancelled.",
   "state-mismatch": "That sign-in link expired. Try again.",
@@ -30,6 +31,10 @@ const label = "text-[13px] font-medium text-muted-foreground"
 export function LoginPage() {
   const [next, setNext] = useState("/")
   const [error, setError] = useState("")
+  const [sessionReady, setSessionReady] = useState(false)
+  const [inviteRequired, setInviteRequired] = useState(true)
+  const [inviteVerified, setInviteVerified] = useState(false)
+  const [inviteCode, setInviteCode] = useState("")
   const [devLogin, setDevLogin] = useState(false)
   const [email, setEmail] = useState("")
   const [busy, setBusy] = useState(false)
@@ -48,13 +53,40 @@ export function LoginPage() {
     }, 0)
     fetch("/api/auth/session")
       .then((response) => response.json())
-      .then((body: { authenticated?: boolean; devLogin?: boolean }) => {
+      .then((body: { authenticated?: boolean; devLogin?: boolean; inviteRequired?: boolean; inviteVerified?: boolean }) => {
         if (body.authenticated) window.location.replace(query.next)
         setDevLogin(Boolean(body.devLogin))
+        setInviteRequired(Boolean(body.inviteRequired))
+        setInviteVerified(Boolean(body.inviteVerified))
       })
       .catch(() => undefined)
+      .finally(() => setSessionReady(true))
     return () => clearTimeout(kick)
   }, [])
+
+  async function inviteSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError("")
+    try {
+      const response = await fetch("/api/auth/invite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: inviteCode }),
+      })
+      if (response.ok) {
+        setInviteVerified(true)
+        setInviteCode("")
+        return
+      }
+      const body = (await response.json().catch(() => ({}))) as { error?: string }
+      setError(body.error || "Invalid invite code.")
+    } catch {
+      setError("Could not reach Cleepsy.")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function devSubmit(event: React.FormEvent) {
     event.preventDefault()
@@ -132,32 +164,62 @@ export function LoginPage() {
                 {error}
               </p>
             ) : null}
-            <a
-              href={`/api/auth/google?next=${encodeURIComponent(next)}`}
-              className={buttonVariants({ className: "w-full font-mono tracking-[0.08em] uppercase" })}
-            >
-              <GoogleMark />
-              Continue with Google
-            </a>
-            {devLogin ? (
-              <form onSubmit={devSubmit} className="flex flex-col gap-2.5 border border-dashed border-border p-3.5">
-                <Label htmlFor="dev-email" className={label}>
-                  Dev sign-in (local only)
-                </Label>
-                <Input
-                  id="dev-email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-                <Button type="submit" variant="outline" disabled={busy || !email} className="font-mono tracking-[0.08em] uppercase">
-                  {busy ? "Signing in…" : "Sign in with email"}
+            {!sessionReady ? (
+              <div className="h-10 w-full animate-pulse border border-border bg-muted/40" />
+            ) : inviteRequired && !inviteVerified ? (
+              <form onSubmit={inviteSubmit} className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="invite-code" className={label}>
+                    Invite code
+                  </Label>
+                  <Input
+                    id="invite-code"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    placeholder="Enter invite code"
+                    value={inviteCode}
+                    onChange={(event) => setInviteCode(event.target.value)}
+                    disabled={busy}
+                    required
+                    className="font-mono tracking-[0.12em] uppercase"
+                  />
+                </div>
+                <Button type="submit" disabled={busy || !inviteCode.trim()} className="w-full font-mono tracking-[0.08em] uppercase">
+                  {busy ? "Checking…" : "Continue"}
                 </Button>
               </form>
-            ) : null}
+            ) : (
+              <>
+                <a
+                  href={`/api/auth/google?next=${encodeURIComponent(next)}`}
+                  className={buttonVariants({ className: "w-full font-mono tracking-[0.08em] uppercase" })}
+                >
+                  <GoogleMark />
+                  Continue with Google
+                </a>
+                {devLogin ? (
+                  <form onSubmit={devSubmit} className="flex flex-col gap-2.5 border border-dashed border-border p-3.5">
+                    <Label htmlFor="dev-email" className={label}>
+                      Dev sign-in (local only)
+                    </Label>
+                    <Input
+                      id="dev-email"
+                      type="email"
+                      autoComplete="email"
+                      placeholder="you@example.com"
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      required
+                    />
+                    <Button type="submit" variant="outline" disabled={busy || !email} className="font-mono tracking-[0.08em] uppercase">
+                      {busy ? "Signing in…" : "Sign in with email"}
+                    </Button>
+                  </form>
+                ) : null}
+              </>
+            )}
             <p className="pt-1 text-xs leading-relaxed text-muted-foreground">
               By continuing, you agree to Cleepsy&apos;s{" "}
               <Link href="/terms" className="underline underline-offset-2 hover:text-foreground">

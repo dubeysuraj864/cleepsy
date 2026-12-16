@@ -25,6 +25,7 @@ export type GateResult =
 
 const PUBLIC_PATHS = new Set([
   "/login",
+  "/api/auth/invite",
   "/api/auth/google",
   "/api/auth/google/callback",
   "/api/auth/dev-login",
