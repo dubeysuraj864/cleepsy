@@ -161,7 +161,7 @@ export async function updateStyle(
   return db.$transaction(async (tx) => {
     if (data.isDefault) await tx.style.updateMany({ where: { userId, id: { not: id } }, data: { isDefault: false } })
     return tx.style.update({ where: { id }, data, include: { assets: true } })
-  })
+  }, { maxWait: 10_000, timeout: 20_000 })
 }
 
 export async function deleteStyleAndFiles(db: PrismaClient, userId: string, id: string, store: BlobStore) {

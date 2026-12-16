@@ -205,5 +205,5 @@ export async function startVideoExclusive<T>(db: PrismaClient, userId: string, c
     const client = tx as unknown as PrismaClient
     if (await hasActiveVideoJob(client, userId)) throw new HttpError(409, VIDEO_BUSY_MESSAGE)
     return create(client)
-  })
+  }, { maxWait: 10_000, timeout: 30_000 })
 }

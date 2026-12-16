@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
     const queued = await prisma.$transaction(async (tx) => {
       await tx.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: key, status: "imported" } })
       return enqueueJob(tx as unknown as typeof prisma, { type: "process_video", sourceVideoId: video.id, unique: true })
-    })
+    }, { maxWait: 10_000, timeout: 20_000 })
     return Response.json({ videoId: video.id, jobId: queued.job.id }, { status: 201 })
   })
 }
