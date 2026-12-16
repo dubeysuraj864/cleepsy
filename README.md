@@ -112,7 +112,7 @@ docs                     OAuth and troubleshooting
 tests                    vitest
 ```
 
-More detail: [docs/google-oauth.md](docs/google-oauth.md) and [docs/troubleshooting.md](docs/troubleshooting.md).
+More detail: [docs/google-oauth.md](docs/google-oauth.md), [docs/setup-other-systems.md](docs/setup-other-systems.md), and [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Accounts and sign-in
 
