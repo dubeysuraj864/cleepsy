@@ -104,6 +104,8 @@ export async function assertSourceFits(db: PrismaClient, userId: string, duratio
   )
 }
 
+const TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const
+
 /**
  * Charges a video's minutes once (retries find the existing row). A per-user
  * advisory lock keeps two jobs from spending the same remaining minutes.
@@ -117,7 +119,7 @@ export async function chargeSourceMinutes(db: PrismaClient, userId: string, sour
     return tx.usageEvent.create({
       data: { userId, kind: "source_minutes", amount: needed, plan: summary.plan, sourceVideoId },
     })
-  })
+  }, TX_OPTIONS)
 }
 
 /** Whether a clip may be rendered: already paid for, or reels left. */
@@ -136,13 +138,14 @@ export async function canRenderReel(db: PrismaClient, userId: string, clipId: st
 export async function reserveReel(db: PrismaClient, userId: string, clipId: string) {
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`usage:${userId}`}))`
-    const check = await canRenderReel(tx as unknown as PrismaClient, userId, clipId)
-    if (!check.ok) throw new PermanentError(check.message)
     const existing = await tx.usageEvent.findUnique({ where: { kind_clipId: { kind: "reel", clipId } } })
     if (existing) return existing
-    const { plan } = await usageSummary(tx as unknown as PrismaClient, userId)
-    return tx.usageEvent.create({ data: { userId, kind: "reel", amount: 1, plan, clipId } })
-  })
+    const summary = await usageSummary(tx as unknown as PrismaClient, userId)
+    if (summary.reels.remaining !== null && summary.reels.remaining <= 0) {
+      throw new PermanentError(`The free plan includes ${PRICING.freeReels} reel, and it's used. Upgrade to Pro for unlimited reels.`)
+    }
+    return tx.usageEvent.create({ data: { userId, kind: "reel", amount: 1, plan: summary.plan, clipId } })
+  }, TX_OPTIONS)
 }
 
 /** Gives the charge back when a job fails for good. */
