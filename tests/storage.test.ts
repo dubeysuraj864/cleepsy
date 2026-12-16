@@ -6,7 +6,7 @@ import { Readable } from "node:stream"
 import { S3Client } from "@aws-sdk/client-s3"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { cachePath, clipKey, LocalBlobStore, R2BlobStore, retentionHours, sourceKey } from "../src/lib/storage/blob"
+import { cachePath, clipKey, LocalBlobStore, R2BlobStore, retentionHours, sourceKey, storageDriver, VercelBlobStore } from "../src/lib/storage/blob"
 
 const scratch = () => mkdtempSync(path.join(tmpdir(), "cleepsy-blob-"))
 const env = (values: Record<string, string>) => values as unknown as NodeJS.ProcessEnv
@@ -90,11 +90,14 @@ describe("R2 blob store", () => {
 })
 
 describe("retention settings", () => {
-  it("is off locally and 24 h / 30 days on R2, overridable", () => {
+  it("is off locally and 24 h / 30 days on R2 or Vercel Blob, overridable", () => {
     expect(retentionHours(env({}))).toEqual({ sources: 0, renders: 0 })
     expect(retentionHours(env({ STORAGE_DRIVER: "r2" }))).toEqual({ sources: 24, renders: 720 })
+    expect(retentionHours(env({ STORAGE_DRIVER: "blob" }))).toEqual({ sources: 24, renders: 720 })
     expect(retentionHours(env({ STORAGE_DRIVER: "r2", SOURCE_RETENTION_HOURS: "0", RENDER_RETENTION_DAYS: "7" }))).toEqual({ sources: 0, renders: 168 })
     expect(retentionHours(env({ SOURCE_RETENTION_HOURS: "nope" }))).toEqual({ sources: 0, renders: 0 })
+    expect(storageDriver(env({ STORAGE_DRIVER: "blob" }))).toBe("blob")
+    expect(() => new VercelBlobStore("")).toThrow(/BLOB_READ_WRITE_TOKEN/)
   })
 })
 
