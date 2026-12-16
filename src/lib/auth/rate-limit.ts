@@ -25,10 +25,20 @@ export function createRateLimiter(limit: number, windowMs: number) {
 }
 
 const globalKey = Symbol.for("cleepsy.loginLimiter")
-type WithLimiter = typeof globalThis & { [globalKey]?: ReturnType<typeof createRateLimiter> }
+const inviteGlobalKey = Symbol.for("cleepsy.inviteLimiter")
+type WithLimiter = typeof globalThis & {
+  [globalKey]?: ReturnType<typeof createRateLimiter>
+  [inviteGlobalKey]?: ReturnType<typeof createRateLimiter>
+}
 
 export function loginLimiter() {
   const g = globalThis as WithLimiter
   if (!g[globalKey]) g[globalKey] = createRateLimiter(5, 60_000)
   return g[globalKey]
+}
+
+export function inviteLimiter() {
+  const g = globalThis as WithLimiter
+  if (!g[inviteGlobalKey]) g[inviteGlobalKey] = createRateLimiter(5, 5 * 60_000)
+  return g[inviteGlobalKey]
 }

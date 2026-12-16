@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { allowedHosts, gate, isDirectLocalRequest, safeNextPath, type AuthEnv } from "../src/lib/auth/gate"
 import { createSignInState, readSignInState, signInRedirectUri } from "../src/lib/auth/google-signin"
 import { hostnameOf, isHostAllowed, parseAllowedHosts } from "../src/lib/auth/hosts"
+import { hasValidInvite, signInviteToken, verifyInviteCode, verifyInviteToken } from "../src/lib/auth/invite"
 import { createRateLimiter } from "../src/lib/auth/rate-limit"
 import { signSession, verifySession } from "../src/lib/auth/session"
 import { devLoginEnabled, parseAdminEmails, upsertSignedInUser } from "../src/lib/auth/user"
@@ -107,7 +108,7 @@ describe("auth gate", () => {
   })
 
   it("keeps sign-in, marketing pages and static assets public", () => {
-    for (const pathname of ["/login", "/api/auth/google", "/api/auth/google/callback", "/api/auth/session", "/pricing", "/terms", "/privacy", "/_next/static/x.js", "/favicon.ico", "/hero-phone.png"]) {
+    for (const pathname of ["/login", "/api/auth/invite", "/api/auth/google", "/api/auth/google/callback", "/api/auth/session", "/pricing", "/terms", "/privacy", "/_next/static/x.js", "/favicon.ico", "/hero-phone.png"]) {
       expect(gate({ pathname, headers: tunnel(), env }).action).toBe("allow")
     }
   })
@@ -154,6 +155,36 @@ describe("Google sign-in", () => {
     expect(devLoginEnabled({ NODE_ENV: "development", AUTH_DEV_LOGIN: "true" } as unknown as NodeJS.ProcessEnv)).toBe(true)
     expect(devLoginEnabled({ NODE_ENV: "production", AUTH_DEV_LOGIN: "true" } as unknown as NodeJS.ProcessEnv)).toBe(false)
     expect(devLoginEnabled({ NODE_ENV: "development" } as unknown as NodeJS.ProcessEnv)).toBe(false)
+  })
+})
+
+describe("invite gate", () => {
+  it("verifies invite codes case-insensitively and rejects wrong or empty codes", () => {
+    expect(verifyInviteCode("SRJDBY", "SRJDBY")).toBe(true)
+    expect(verifyInviteCode(" srjdby ", "SRJDBY")).toBe(true)
+    expect(verifyInviteCode("WRONG1", "SRJDBY")).toBe(false)
+    expect(verifyInviteCode("", "SRJDBY")).toBe(false)
+    expect(verifyInviteCode("SRJDBY", "")).toBe(false)
+  })
+
+  it("signs, verifies, expires, and invalidates tokens when INVITE_CODE changes", () => {
+    const now = Date.now()
+    const token = signInviteToken(SECRET, "SRJDBY", now, 60)
+    expect(verifyInviteToken(token, SECRET, "SRJDBY", now)).toBe(true)
+    expect(verifyInviteToken(token, "another-secret-0123456789abcdef", "SRJDBY", now)).toBe(false)
+    expect(verifyInviteToken(token, SECRET, "OTHER1", now)).toBe(false)
+    expect(verifyInviteToken(token, SECRET, "SRJDBY", now + 61_000)).toBe(false)
+    expect(verifyInviteToken(token.replace(/.$/, (c) => (c === "A" ? "B" : "A")), SECRET, "SRJDBY", now)).toBe(false)
+    expect(verifyInviteToken("", SECRET, "SRJDBY", now)).toBe(false)
+  })
+
+  it("allows through only when INVITE_CODE is unset or cookie is valid", () => {
+    const now = Date.now()
+    expect(hasValidInvite(undefined, { SESSION_SECRET: SECRET } as unknown as NodeJS.ProcessEnv, now)).toBe(true)
+    const envWithInvite = { SESSION_SECRET: SECRET, INVITE_CODE: "SRJDBY" } as unknown as NodeJS.ProcessEnv
+    expect(hasValidInvite(undefined, envWithInvite, now)).toBe(false)
+    const token = signInviteToken(SECRET, "SRJDBY", now)
+    expect(hasValidInvite(token, envWithInvite, now)).toBe(true)
   })
 })
 
