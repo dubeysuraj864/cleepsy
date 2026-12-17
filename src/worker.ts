@@ -32,12 +32,15 @@ async function notifySandboxIdle() {
   const exp = Number(process.env.CLEEPSY_CALLBACK_EXP)
   if (!url || !token || !Number.isFinite(exp)) return
   try {
-    await fetch(url, {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token, exp }),
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(8_000),
     })
+    if (!res.ok) {
+      log("warn", "sandbox idle callback rejected", { status: res.status })
+    }
   } catch (error) {
     log("warn", "sandbox idle callback failed", { message: error instanceof Error ? error.message : String(error) })
   }

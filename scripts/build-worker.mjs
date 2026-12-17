@@ -9,6 +9,20 @@ const outFile = path.join(outDir, "worker.cjs")
 
 mkdirSync(outDir, { recursive: true })
 
+const workerOnlyStubs = {
+  name: "worker-only-stubs",
+  setup(pluginBuild) {
+    pluginBuild.onResolve({ filter: /^(next\/server|@vercel\/sandbox)$/ }, (args) => ({
+      path: args.path,
+      namespace: "worker-stub",
+    }))
+    pluginBuild.onLoad({ filter: /.*/, namespace: "worker-stub" }, () => ({
+      contents: "export function after() {} export function connection() {} export class Sandbox {}",
+      loader: "js",
+    }))
+  },
+}
+
 await build({
   entryPoints: [path.join(root, "src", "worker.ts")],
   outfile: outFile,
@@ -17,7 +31,14 @@ await build({
   platform: "node",
   target: "node24",
   format: "cjs",
-  external: ["@prisma/client", "googleapis", "node:*", "next/server", "@vercel/sandbox"],
+  plugins: [workerOnlyStubs],
+  banner: {
+    js: 'const __importMetaUrl = require("node:url").pathToFileURL(__filename).href;',
+  },
+  define: {
+    "import.meta.url": "__importMetaUrl",
+  },
+  external: ["@prisma/client", "googleapis", "node:*"],
   logLevel: "info",
 })
 

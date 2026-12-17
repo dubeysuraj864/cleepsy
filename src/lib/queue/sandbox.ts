@@ -49,6 +49,7 @@ if [ ! -s /opt/cleepsy/whisper/models/ggml-silero-v5.1.2.bin ]; then
   sudo curl -fsSL "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin" -o /opt/cleepsy/whisper/models/ggml-silero-v5.1.2.bin
 fi
 mkdir -p ${WORKER_DIR}/assets/fonts ${WORKER_DIR}/prisma ${WORKER_DIR}/data
+sudo chown -R "$(id -u):$(id -g)" ${WORKER_DIR} 2>/dev/null || true
 if [ ! -d ${WORKER_DIR}/node_modules/@prisma/client ] || [ ! -d ${WORKER_DIR}/node_modules/googleapis ]; then
   cd ${WORKER_DIR}
   [ -f package.json ] || npm init -y >/dev/null
@@ -108,6 +109,8 @@ function workerEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   const passthrough = [
     "DATABASE_URL",
+    "DATABASE_URL_POOLED",
+    "PRISMA_DATABASE_URL",
     "TOKEN_ENCRYPTION_KEY",
     "SESSION_SECRET",
     "AI_PROVIDER",
@@ -201,7 +204,6 @@ async function ensureToolsAndCode(sandbox: Sandbox) {
     const setup = await sandbox.runCommand({
       cmd: "sh",
       args: ["-c", BOOTSTRAP_TOOLS_SCRIPT],
-      sudo: true,
     })
     if (setup.exitCode !== 0) {
       throw new Error(`Sandbox tool bootstrap failed (${setup.exitCode}): ${(await setup.stderr()).slice(-600)}`)
@@ -231,6 +233,10 @@ async function ensureToolsAndCode(sandbox: Sandbox) {
   await sandbox.writeFiles(files)
 
   if (schemaMatch.exitCode !== 0) {
+    await sandbox.runCommand({
+      cmd: "sh",
+      args: ["-c", `sudo chown -R "$(id -u):$(id -g)" ${WORKER_DIR}`],
+    })
     const gen = await sandbox.runCommand({
       cmd: `${WORKER_DIR}/node_modules/.bin/prisma`,
       args: ["generate", "--schema", `${WORKER_DIR}/prisma/schema.prisma`],
