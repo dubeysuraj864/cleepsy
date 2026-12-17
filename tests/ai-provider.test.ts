@@ -101,7 +101,7 @@ describe("NVIDIA client", () => {
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions")
     const body = JSON.parse(String(init.body))
-    expect(body.model).toBe("moonshotai/kimi-k3_1-pro")
+    expect(body.model).toBe("moonshotai/kimi-k3.1-pro")
     expect(body.response_format).toEqual({ type: "json_object" })
     expect(init.headers.authorization).toBe("Bearer nvapi-test")
   })
