@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { put as putBlobClient } from "@vercel/blob/client"
 import { useEffect, useRef, useState } from "react"
 import { ArrowRight, FileVideo, HardDrive, Link2, Loader2, Upload, X } from "lucide-react"
 import { toast } from "sonner"
@@ -24,8 +25,43 @@ function looksLikeUrl(value: string) {
   return /^https?:\/\/\S+\.\S+/i.test(value.trim())
 }
 
-/** Sends a file with progress, which fetch can't report. */
-function uploadWithProgress(file: File, styleId: string, onProgress: (fraction: number) => void) {
+/** Uploads large videos directly to Vercel Blob when hosted, falling back to streaming XHR locally. */
+async function uploadWithProgress(file: File, styleId: string, onProgress: (fraction: number) => void) {
+  const init = await api<
+    | { mode: "proxy" }
+    | { mode: "blob"; videoId: string; key: string; token: string }
+  >("/api/videos/upload/init", {
+    method: "POST",
+    body: JSON.stringify({
+      filename: file.name,
+      styleId: styleId || "none",
+      permissionConfirmed: true,
+    }),
+  })
+
+  if (init.mode === "blob") {
+    try {
+      await putBlobClient(init.key, file, {
+        access: "private",
+        token: init.token,
+        multipart: true,
+        contentType: file.type || "video/mp4",
+        onUploadProgress: ({ percentage }) => onProgress(Math.max(0, Math.min(1, percentage / 100))),
+      })
+      return await api<{ videoId: string; jobId: string }>("/api/videos/upload/complete", {
+        method: "POST",
+        body: JSON.stringify({ videoId: init.videoId, key: init.key }),
+      })
+    } catch (error) {
+      await fetch("/api/videos/upload/abort", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ videoId: init.videoId }),
+      }).catch(() => undefined)
+      throw error
+    }
+  }
+
   return new Promise<{ videoId: string; jobId: string }>((resolve, reject) => {
     const request = new XMLHttpRequest()
     request.open("POST", "/api/videos/upload")
