@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { ArrowRight, FileVideo, Link2, Loader2, Upload, X } from "lucide-react"
+import { ArrowRight, FileVideo, HardDrive, Link2, Loader2, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { ApiError, api } from "@/components/format"
@@ -65,6 +65,7 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
   const [billingEnabled, setBillingEnabled] = useState(true)
   const [paymentProvider, setPaymentProvider] = useState<"payu" | "stripe" | null>(null)
   const [proAmountInr, setProAmountInr] = useState<number>(1799)
+  const [driveStatus, setDriveStatus] = useState<{ connected: boolean; accountName: string; oauthReady: boolean } | null>(null)
   const picker = useRef<HTMLInputElement>(null)
 
   const refreshPlan = () => {
@@ -106,6 +107,23 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
         if (preferred) setStyleId(preferred.id)
       })
       .catch(() => undefined)
+    api<{ connected: boolean; accountName: string; oauthReady: boolean }>("/api/storage/drive")
+      .then((drive) => setDriveStatus(drive))
+      .catch(() => undefined)
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("drive_connected") === "1") {
+      toast.success("Google Drive connected for heavy downloads")
+      params.delete("drive_connected")
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`
+      window.history.replaceState(null, "", nextUrl)
+    }
+    const driveError = params.get("drive_error")
+    if (driveError) {
+      toast.error(driveError)
+      params.delete("drive_error")
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`
+      window.history.replaceState(null, "", nextUrl)
+    }
   }, [])
 
   const ready = allowed && !busy && (mode === "link" ? looksLikeUrl(url) : Boolean(file))
@@ -147,6 +165,16 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
       return
     }
     setFile(next)
+  }
+
+  async function connectDrive() {
+    try {
+      const next = window.location.pathname || "/create"
+      const body = await api<{ url: string }>(`/api/youtube/auth?scope=drive&next=${encodeURIComponent(next)}`)
+      window.location.assign(body.url)
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Could not connect Google Drive")
+    }
   }
 
   const hero = size === "hero"
@@ -298,6 +326,25 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
           ) : null}
         </label>
       </div>
+      {driveStatus && (driveStatus.connected || driveStatus.oauthReady) ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <HardDrive className="size-3.5 shrink-0" />
+            {driveStatus.connected
+              ? `Heavy YouTube downloads save to your Google Drive${driveStatus.accountName ? ` (${driveStatus.accountName})` : ""}.`
+              : "Save heavy YouTube downloads to your Google Drive instead of server storage."}
+          </span>
+          {!driveStatus.connected ? (
+            <button
+              type="button"
+              onClick={() => void connectDrive()}
+              className="cursor-pointer font-mono text-[11px] font-semibold tracking-[0.06em] text-foreground uppercase underline underline-offset-2 hover:text-primary"
+            >
+              Connect Google Drive
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </form>
   )
 }

@@ -17,7 +17,7 @@ export async function POST(request: NextRequest) {
   return withUser(request, async (user) => {
     const permission = permissionRecord(request.headers.get("x-permission-confirmed") === "yes")
     await assertCanStartSource(prisma, user.id)
-    const { local, store, driver, settings } = await storageContext(prisma)
+    const { local, store, driver, settings } = await storageContext(prisma, user.id)
     if (driver === "local" && diskStatus(local.root, settings.diskWarnThresholdGb).blocked) {
       throw new HttpError(507, "Free disk space is below 2 GB. Free some space before uploading.")
     }

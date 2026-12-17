@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { allowedHosts, gate, isDirectLocalRequest, safeNextPath, type AuthEnv } from "../src/lib/auth/gate"
 import { createSignInState, readSignInState, signInRedirectUri } from "../src/lib/auth/google-signin"
+import { createOauthState, parseOauthState, verifyOauthState } from "../src/lib/youtube/state"
 import { hostnameOf, isHostAllowed, parseAllowedHosts } from "../src/lib/auth/hosts"
 import { hasValidInvite, signInviteToken, verifyInviteCode, verifyInviteToken } from "../src/lib/auth/invite"
 import { createRateLimiter } from "../src/lib/auth/rate-limit"
@@ -145,6 +146,15 @@ describe("Google sign-in", () => {
     expect(readSignInState(state, "another-secret-0123456789abcdef", now)).toBeNull()
     expect(readSignInState(state, SECRET, now + 11 * 60_000)).toBeNull()
     expect(readSignInState(state.replace(/.$/, (c) => (c === "A" ? "B" : "A")), SECRET, now)).toBeNull()
+    expect(verifyOauthState(createOauthState(SECRET), SECRET)).toBe(true)
+    expect(parseOauthState(createOauthState(SECRET, { mode: "drive", next: "/create" }), SECRET)).toEqual({
+      mode: "drive",
+      next: "/create",
+    })
+    expect(parseOauthState(createOauthState(SECRET, { mode: "drive", next: "//evil.com" }), SECRET)).toEqual({
+      mode: "drive",
+      next: "/",
+    })
   })
 
   it("builds the redirect URI from APP_URL", () => {

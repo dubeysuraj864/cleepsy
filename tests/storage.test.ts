@@ -6,7 +6,8 @@ import { Readable } from "node:stream"
 import { S3Client } from "@aws-sdk/client-s3"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { cachePath, clipKey, LocalBlobStore, R2BlobStore, retentionHours, sourceKey, storageDriver, VercelBlobStore } from "../src/lib/storage/blob"
+import { cachePath, clipKey, isDriveKey, LocalBlobStore, R2BlobStore, retentionHours, sourceKey, storageDriver, VercelBlobStore } from "../src/lib/storage/blob"
+import { driveFileId, driveKey } from "../src/lib/storage/drive"
 
 const scratch = () => mkdtempSync(path.join(tmpdir(), "cleepsy-blob-"))
 const env = (values: Record<string, string>) => values as unknown as NodeJS.ProcessEnv
@@ -17,6 +18,11 @@ describe("storage keys", () => {
     expect(sourceKey("user1", "vid1", "MOV")).toBe("sources/user1/vid1.MOV")
     expect(clipKey("user1", "clip1")).toBe("clips/user1/clip1.mp4")
     expect(() => sourceKey("../etc", "x")).toThrow()
+    expect(isDriveKey("gdrive:1AbC_23-xyz")).toBe(true)
+    expect(isDriveKey("sources/u/v.mp4")).toBe(false)
+    expect(driveKey("1AbC_23-xyz")).toBe("gdrive:1AbC_23-xyz")
+    expect(driveFileId("gdrive:1AbC_23-xyz")).toBe("1AbC_23-xyz")
+    expect(cachePath("gdrive:1AbC_23-xyz", "/tmp/cache")).toBe("/tmp/cache/gdrive__1AbC_23-xyz")
     expect(() => new LocalBlobStore(scratch()).localPath("sources/u/../../x.mp4")).toThrow()
     expect(() => new LocalBlobStore(scratch()).localPath("/etc/passwd")).toThrow()
   })

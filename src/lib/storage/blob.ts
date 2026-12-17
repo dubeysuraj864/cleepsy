@@ -38,9 +38,16 @@ export interface BlobStore {
 }
 
 const KEY_PATTERN = /^(sources|clips|styles)\/[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/
+const DRIVE_KEY_PATTERN = /^gdrive:[A-Za-z0-9_-]+$/
+
+export function isDriveKey(key: string): boolean {
+  return DRIVE_KEY_PATTERN.test(key)
+}
 
 export function assertKey(key: string): string {
-  if (!KEY_PATTERN.test(key) || key.includes("..")) throw new Error(`Invalid storage key: ${key}`)
+  if ((!KEY_PATTERN.test(key) && !DRIVE_KEY_PATTERN.test(key)) || key.includes("..")) {
+    throw new Error(`Invalid storage key: ${key}`)
+  }
   return key
 }
 
@@ -275,7 +282,7 @@ export class VercelBlobStore implements BlobStore {
 
 /** Where a remote object is cached on a worker. A worker that just produced a file can move it here to skip a download. */
 export function cachePath(key: string, cacheDir: string) {
-  return path.join(cacheDir, assertKey(key).replaceAll("/", "__"))
+  return path.join(cacheDir, assertKey(key).replace(/[:/]/g, "__"))
 }
 
 export function storageDriver(env: NodeJS.ProcessEnv = process.env): "local" | "r2" | "blob" {
