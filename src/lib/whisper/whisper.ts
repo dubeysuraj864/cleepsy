@@ -5,12 +5,27 @@ import type { Segment, WordTiming } from "../highlights/types"
 import { runChecked } from "../ffmpeg/exec"
 
 export type WhisperJson = {
+  result?: { language?: string }
   transcription?: {
     text?: string
     offsets?: { from?: number; to?: number }
     timestamps?: { from?: string; to?: string }
     tokens?: { text?: string; offsets?: { from?: number; to?: number } }[]
   }[]
+}
+
+const URDU_ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/
+
+export function normalizeWhisperLanguage(language?: string): string {
+  const raw = (language || "").trim().toLowerCase()
+  if (raw === "ur" || raw === "urdu") return "hi"
+  return language?.trim() || "auto"
+}
+
+export function isUrduTranscript(data: WhisperJson, segments: Segment[]): boolean {
+  const detected = (data.result?.language || "").trim().toLowerCase()
+  if (detected === "ur" || detected === "urdu") return true
+  return segments.some((segment) => URDU_ARABIC_SCRIPT.test(segment.text))
 }
 
 function secondsFromOffsets(from?: number, to?: number, fallbackStart = 0, fallbackEnd = 0) {
@@ -219,11 +234,11 @@ export function buildWhisperArgs(input: {
   wav: string
   outputBase: string
   threads: number
-  /** "auto" (default) or a Whisper language code such as "en" or "hi". */
+  /** "auto" (default) or a Whisper language code such as "en" or "hi". Never "ur". */
   language?: string
   vadModel?: string
 }): string[] {
-  const language = isEnglishOnlyModel(input.model) ? "en" : input.language || "auto"
+  const language = isEnglishOnlyModel(input.model) ? "en" : normalizeWhisperLanguage(input.language)
   const args = [
     "-m",
     input.model,
@@ -266,8 +281,17 @@ export async function transcribeWav(input: {
   vad?: boolean
 }): Promise<Segment[]> {
   const vadModel = input.vad ? resolveVadModel(input.model) : ""
-  await runChecked(input.binary, buildWhisperArgs({ ...input, vadModel }), input.timeoutMs ?? 3 * 60 * 60 * 1000)
+  const timeoutMs = input.timeoutMs ?? 3 * 60 * 60 * 1000
+  const requested = normalizeWhisperLanguage(input.language)
+  await runChecked(input.binary, buildWhisperArgs({ ...input, language: requested, vadModel }), timeoutMs)
   const { readFile } = await import("node:fs/promises")
-  const raw = await readFile(`${input.outputBase}.json`, "utf8")
-  return parseWhisperJson(JSON.parse(raw) as WhisperJson)
+  let parsed = JSON.parse(await readFile(`${input.outputBase}.json`, "utf8")) as WhisperJson
+  let segments = parseWhisperJson(parsed)
+  // Auto-detect frequently mistakes spoken Hindi for Urdu script; re-run forcing Hindi Devanagari.
+  if (!isEnglishOnlyModel(input.model) && requested === "auto" && isUrduTranscript(parsed, segments)) {
+    await runChecked(input.binary, buildWhisperArgs({ ...input, language: "hi", vadModel }), timeoutMs)
+    parsed = JSON.parse(await readFile(`${input.outputBase}.json`, "utf8")) as WhisperJson
+    segments = parseWhisperJson(parsed)
+  }
+  return segments
 }
