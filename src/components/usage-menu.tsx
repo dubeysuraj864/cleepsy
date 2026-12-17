@@ -44,7 +44,7 @@ function MeterRow({ label, unit, meter, value }: { label: string; unit: string; 
         <span className="font-mono tabular-nums">
           {value ??
             (left === null ? (
-              `${Math.round(meter.used)} ${unit}`.trim()
+              `${Math.round(meter.used)}${unit ? ` ${unit}` : ""} · unlimited`
             ) : (
               <>
                 <span className={left === 0 ? "text-destructive" : ""}>{left}</span>
@@ -158,9 +158,9 @@ export function UsageMenu() {
                 <MeterRow
                   label={usage.plan === "pro" ? "Minutes this period" : "Source minutes"}
                   unit="min"
-                  meter={usage.plan === "unlimited" ? usage.freePlan.sourceMinutes : usage.sourceMinutes}
+                  meter={usage.sourceMinutes}
                 />
-                <MeterRow label="Reels" unit="" meter={usage.plan === "unlimited" ? usage.freePlan.reels : usage.reels} />
+                <MeterRow label="Reels" unit="" meter={usage.reels} />
                 <MeterRow
                   label="Uploads today"
                   unit=""
@@ -185,8 +185,8 @@ export function UsageMenu() {
               {usage.plan === "unlimited" ? (
                 <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
                   {usage.billingEnabled
-                    ? "Admin account. Minutes and reels show Free plan limits for reference."
-                    : "Billing is off locally, so minutes and reels show Free plan limits but aren't enforced."}{" "}
+                    ? "Admin account: source minutes and reels are unlimited."
+                    : "Billing is off locally, so source minutes and reels are unlimited."}{" "}
                   YouTube allows {usage.youtube.uploadsLimit} uploads a day ({usage.youtube.unitsLimit.toLocaleString()} quota units).
                 </p>
               ) : usage.plan === "pro" && usage.subscription.periodEnd ? (

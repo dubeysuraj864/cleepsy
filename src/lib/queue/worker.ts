@@ -101,6 +101,13 @@ export async function tick() {
   }
 }
 
+async function resetOnConnectionError(error: unknown) {
+  const msg = error instanceof Error ? error.message : String(error)
+  if (/connection pool|can't reach database|server has closed the connection|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+    await prisma.$disconnect().catch(() => undefined)
+  }
+}
+
 export function startWorker() {
   if (process.env.CLEEPSY_DISABLE_WORKER === "1") return
   if (globalState.cleepsyWorker) return
@@ -110,12 +117,18 @@ export function startWorker() {
     const recovered = await recoverStaleJobs(prisma, new Date(), true)
     if (recovered.requeued || recovered.failed) log("info", "recovered jobs after startup", recovered)
     const beat = () =>
-      void recordHeartbeat(prisma).catch((error) => log("warn", "heartbeat failed", { message: String(error) }))
+      void recordHeartbeat(prisma).catch(async (error) => {
+        log("warn", "heartbeat failed", { message: String(error) })
+        await resetOnConnectionError(error)
+      })
     beat()
     timers.push(setInterval(beat, 60_000))
     timers.push(
       setInterval(() => {
-        void tick().catch((error) => log("error", "worker tick failed", { message: String(error) }))
+        void tick().catch(async (error) => {
+          log("error", "worker tick failed", { message: String(error) })
+          await resetOnConnectionError(error)
+        })
       }, 1000),
     )
     const scheduled = cron.schedule(
