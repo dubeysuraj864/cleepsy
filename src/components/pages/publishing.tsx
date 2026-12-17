@@ -1,5 +1,6 @@
 "use client"
 
+import { CalendarClock, Pencil, Send } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -16,8 +17,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { DateTimePicker } from "@/components/ui/date-time-picker"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { PageSkeleton } from "@/components/ui/page"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
 
 type Status = {
   connected: boolean
@@ -35,7 +39,20 @@ type Status = {
   settings: { hasConfirmedFirstPublic: boolean; allowUnattendedPublic: boolean; defaultPrivacy: string }
 }
 
-type Clip = { id: string; title: string; status: string; outputKey: string }
+type Clip = {
+  id: string
+  title: string
+  description: string
+  hashtags: string[]
+  status: string
+  outputKey: string
+}
+
+const PRIVACY_LABEL: Record<string, string> = {
+  private: "Private",
+  unlisted: "Unlisted",
+  public: "Public",
+}
 
 export function PublishingPage() {
   const [status, setStatus] = useState<Status | null>(null)
@@ -43,9 +60,12 @@ export function PublishingPage() {
   const [error, setError] = useState("")
   const [connectError, setConnectError] = useState("")
   const [privacy, setPrivacy] = useState("private")
+  const [uploadMode, setUploadMode] = useState<"now" | "schedule">("now")
   const [scheduleAt, setScheduleAt] = useState("")
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [pendingClip, setPendingClip] = useState<string | null>(null)
+  const [editingClip, setEditingClip] = useState<Clip | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
 
   async function load() {
     try {
@@ -90,20 +110,59 @@ export function PublishingPage() {
 
   async function upload(clipId: string, confirmPublic: boolean) {
     try {
+      const when = uploadMode === "schedule" ? scheduleAt : ""
+      if (uploadMode === "schedule" && !when) {
+        toast.error("Pick a date and time to schedule, or switch to Upload now.")
+        return
+      }
       await api("/api/youtube/upload", {
         method: "POST",
         body: JSON.stringify({
           clipId,
           privacy,
-          scheduleAt: scheduleAt ? new Date(scheduleAt).toISOString() : null,
+          scheduleAt: when ? new Date(when).toISOString() : null,
           confirmPublic,
         }),
       })
-      toast.success(scheduleAt ? "Upload scheduled" : "Upload queued")
+      toast.success(when ? "Upload scheduled" : "Upload queued")
       setConfirmOpen(false)
       await load()
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "Upload failed")
+    }
+  }
+
+  async function saveClipMetadata() {
+    if (!editingClip) return
+    setSavingEdit(true)
+    try {
+      await api(`/api/clips/${editingClip.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: editingClip.title,
+          description: editingClip.description,
+          hashtags: editingClip.hashtags,
+        }),
+      })
+      toast.success("Title and description saved")
+      setEditingClip(null)
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Save failed")
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  async function changePrivacy(next: string) {
+    setPrivacy(next)
+    try {
+      await api("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ defaultPrivacy: next }),
+      })
+    } catch {
+      /* keep local choice even if background settings sync fails */
     }
   }
 
@@ -173,26 +232,86 @@ export function PublishingPage() {
           <CardDescription>Public uploads ask the first time, even if you came here on purpose.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select value={privacy} onValueChange={(value) => setPrivacy(value || "private")}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="private">Private</SelectItem>
-                <SelectItem value="unlisted">Unlisted</SelectItem>
-                <SelectItem value="public">Public</SelectItem>
-              </SelectContent>
-            </Select>
-            <DateTimePicker value={scheduleAt} onChange={setScheduleAt} placeholder="Upload now, or pick a time" />
+          <div className="grid gap-3 md:grid-cols-[200px_1fr]">
+            <div className="space-y-1.5">
+              <Label className="font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase">
+                Visibility
+              </Label>
+              <Select value={privacy} onValueChange={(value) => void changePrivacy(value || "private")}>
+                <SelectTrigger className="w-full">
+                  <SelectValue>{PRIVACY_LABEL[privacy] ?? privacy}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="private">Private</SelectItem>
+                  <SelectItem value="unlisted">Unlisted</SelectItem>
+                  <SelectItem value="public">Public</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase">
+                Timing
+              </Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-grid grid-cols-2 border border-border bg-muted/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadMode("now")
+                      setScheduleAt("")
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase transition-colors ${
+                      uploadMode === "now" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Send className="size-3" />
+                    Upload now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadMode("schedule")}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase transition-colors ${
+                      uploadMode === "schedule" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <CalendarClock className="size-3" />
+                    Scheduled
+                  </button>
+                </div>
+                {uploadMode === "schedule" ? (
+                  <div className="min-w-[240px] flex-1">
+                    <DateTimePicker value={scheduleAt} onChange={setScheduleAt} placeholder="Pick publish date & time" />
+                  </div>
+                ) : (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    Queues immediately when you click Upload now
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
           {clips.length === 0 && <p className="text-sm text-muted-foreground">Approve a rendered clip in the library first.</p>}
           {clips.map((clip) => (
-            <div key={clip.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-              <p className="font-medium">{clip.title}</p>
-              <Button size="sm" onClick={() => askUpload(clip.id)}>
-                {scheduleAt ? "Schedule" : "Upload now"}
-              </Button>
+            <div key={clip.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{clip.title}</p>
+                {clip.description ? (
+                  <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{clip.description}</p>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setEditingClip({ ...clip })}>
+                  <Pencil className="size-3.5" />
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={uploadMode === "schedule" && !scheduleAt}
+                  onClick={() => askUpload(clip.id)}
+                >
+                  {uploadMode === "schedule" ? "Schedule upload" : "Upload now"}
+                </Button>
+              </div>
             </div>
           ))}
         </CardContent>
@@ -218,6 +337,53 @@ export function PublishingPage() {
           ))}
         </CardContent>
       </Card>
+      <Dialog open={editingClip !== null} onOpenChange={(open) => !open && setEditingClip(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit clip details</DialogTitle>
+            <DialogDescription>
+              Update the YouTube Short title, description, and hashtags before uploading.
+            </DialogDescription>
+          </DialogHeader>
+          {editingClip ? (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-clip-title">Title</Label>
+                <Input
+                  id="edit-clip-title"
+                  value={editingClip.title}
+                  onChange={(event) => setEditingClip({ ...editingClip, title: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-clip-description">Description</Label>
+                <Textarea
+                  id="edit-clip-description"
+                  rows={4}
+                  value={editingClip.description}
+                  onChange={(event) => setEditingClip({ ...editingClip, description: event.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-clip-hashtags">Hashtags</Label>
+                <Input
+                  id="edit-clip-hashtags"
+                  value={editingClip.hashtags.join(" ")}
+                  onChange={(event) =>
+                    setEditingClip({ ...editingClip, hashtags: event.target.value.split(/\s+/).filter(Boolean) })
+                  }
+                />
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" disabled={savingEdit} onClick={() => setEditingClip(null)}>Cancel</Button>
+            <Button disabled={savingEdit} onClick={() => void saveClipMetadata()}>
+              {savingEdit ? "Saving…" : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>
           <DialogHeader>
