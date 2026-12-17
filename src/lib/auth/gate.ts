@@ -36,6 +36,8 @@ const PUBLIC_PATHS = new Set([
   // Verified via PayU server-to-server status / HMAC signature.
   "/api/billing/payu/callback",
   "/api/billing/payu/webhook",
+  // Verified by its HMAC-signed token derived from TOKEN_ENCRYPTION_KEY.
+  "/api/worker/sandbox-idle",
   ...MARKETING_PATHS,
 ])
 

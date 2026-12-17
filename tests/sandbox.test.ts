@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { isPublicPath } from "../src/lib/auth/gate"
 import { HEARTBEAT_STALE_MS, workerHealth, workerMode } from "../src/lib/queue/heartbeat"
 import { signCallbackToken, verifyCallbackToken } from "../src/lib/queue/sandbox"
 
 describe("sandbox worker mode and health", () => {
+  it("allows /api/worker/sandbox-idle past the session cookie gate", () => {
+    expect(isPublicPath("/api/worker/sandbox-idle")).toBe(true)
+  })
   const prevWorker = process.env.CLEEPSY_WORKER
   const prevKey = process.env.TOKEN_ENCRYPTION_KEY
 
