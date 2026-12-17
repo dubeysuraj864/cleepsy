@@ -232,8 +232,8 @@ async function ensureToolsAndCode(sandbox: Sandbox) {
 
   if (schemaMatch.exitCode !== 0) {
     const gen = await sandbox.runCommand({
-      cmd: "npx",
-      args: ["prisma", "generate", "--schema", `${WORKER_DIR}/prisma/schema.prisma`],
+      cmd: `${WORKER_DIR}/node_modules/.bin/prisma`,
+      args: ["generate", "--schema", `${WORKER_DIR}/prisma/schema.prisma`],
       cwd: WORKER_DIR,
     })
     if (gen.exitCode !== 0) {
