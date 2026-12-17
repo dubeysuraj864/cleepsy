@@ -291,16 +291,34 @@ export async function verifyPayuPaymentLink(
   }
 }
 
-export async function activatePayuPro(db: PrismaClient, userId: string, now = new Date()) {
+export async function activatePayuPro(
+  db: PrismaClient,
+  userId: string,
+  invoiceNumber: string,
+  now = new Date(),
+) {
   const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
-  await db.user.update({
-    where: { id: userId },
-    data: {
-      subscriptionStatus: "active",
-      currentPeriodStart: now,
-      currentPeriodEnd: periodEnd,
-      cancelAtPeriodEnd: false,
-    },
+  return db.$transaction(async (tx) => {
+    const existing = await tx.usageEvent.findUnique({
+      where: { kind_sourceVideoId: { kind: "payu_invoice", sourceVideoId: invoiceNumber } },
+    })
+    if (existing) return { alreadyActivated: true as const, periodStart: now, periodEnd }
+
+    await tx.usageEvent.create({
+      data: { userId, kind: "payu_invoice", amount: 1, plan: "pro", sourceVideoId: invoiceNumber },
+    })
+    const current = await tx.user.findUnique({ where: { id: userId }, select: { subscriptionStatus: true } })
+    if (current?.subscriptionStatus !== "unlimited") {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          subscriptionStatus: "active",
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+          cancelAtPeriodEnd: false,
+        },
+      })
+    }
+    return { alreadyActivated: false as const, periodStart: now, periodEnd }
   })
-  return { periodStart: now, periodEnd }
 }

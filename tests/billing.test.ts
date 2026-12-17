@@ -75,7 +75,7 @@ describe("plans", () => {
     const payuOn = env({
       PAYU_CLIENT_ID: "cid",
       PAYU_CLIENT_SECRET: "csec",
-      PAYU_MERCHANT_ID: "87907921",
+      PAYU_MERCHANT_ID: "12345678",
       SESSION_SECRET: "secret-0123456789abcdef",
     })
     expect(activePaymentProvider(payuOn)).toBe("payu")
@@ -100,17 +100,17 @@ describe("plans", () => {
     expect(verifyPayuCallback(sig, "user_2", "CLP123", payuOn)).toBe(false)
 
     const hash = payuRequestHash(
-      { key: "jqDLCk", txnid: "tx1", amount: "1799.00", productinfo: "Pro", firstname: "Suraj", email: "s@example.com", udf1: "user_1" },
+      { key: "test_key", txnid: "tx1", amount: "1799.00", productinfo: "Pro", firstname: "Suraj", email: "s@example.com", udf1: "user_1" },
       "test_salt",
     )
     expect(hash).toHaveLength(128)
     const responseHash = createHash("sha512")
-      .update("test_salt|success||||||||||user_1|s@example.com|Suraj|Pro|1799.00|tx1|jqDLCk")
+      .update("test_salt|success||||||||||user_1|s@example.com|Suraj|Pro|1799.00|tx1|test_key")
       .digest("hex")
     expect(
       verifyPayuResponseHash(
         {
-          key: "jqDLCk",
+          key: "test_key",
           txnid: "tx1",
           amount: "1799.00",
           productinfo: "Pro",

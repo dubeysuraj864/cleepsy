@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server"
 
 import { withApi } from "@/lib/api"
-import { activatePayuPro, verifyPayuPaymentLink, verifyPayuResponseHash } from "@/lib/billing/payu"
+import { activatePayuPro, payuProAmountInr, verifyPayuPaymentLink, verifyPayuResponseHash } from "@/lib/billing/payu"
 import { prisma } from "@/lib/db"
 import { HttpError } from "@/lib/http"
 import { log } from "@/lib/log"
@@ -43,11 +43,16 @@ export async function POST(request: NextRequest) {
       if (!verifyPayuResponseHash(payload, salt)) {
         throw new HttpError(400, "Invalid PayU signature.")
       }
+      const expectedKey = (process.env.PAYU_MERCHANT_KEY || "").trim()
+      if (expectedKey && payload.key && payload.key !== expectedKey) {
+        throw new HttpError(400, "Merchant key mismatch.")
+      }
       const status = (payload.status || "").toLowerCase()
       const userId = (payload.udf1 || "").trim()
-      if (status === "success" && userId) {
-        await activatePayuPro(prisma, userId)
-        return Response.json({ received: true, activated: true, via: "hash" })
+      const paidAmount = Number(payload.amount || 0)
+      if (status === "success" && userId && invoice && paidAmount >= payuProAmountInr()) {
+        const res = await activatePayuPro(prisma, userId, invoice)
+        return Response.json({ received: true, activated: !res.alreadyActivated, via: "hash" })
       }
       return Response.json({ received: true, activated: false, status })
     }
@@ -67,7 +72,7 @@ export async function POST(request: NextRequest) {
       return Response.json({ received: true, activated: false, reason: "missing_user" })
     }
 
-    await activatePayuPro(prisma, userId)
-    return Response.json({ received: true, activated: true, via: "oneapi" })
+    const res = await activatePayuPro(prisma, userId, invoice)
+    return Response.json({ received: true, activated: !res.alreadyActivated, via: "oneapi" })
   })
 }

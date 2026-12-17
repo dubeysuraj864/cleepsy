@@ -32,8 +32,10 @@ async function handleCallback(request: NextRequest) {
     if (!verification.paid) {
       return redirectBilling("pending")
     }
-    const targetUserId = verification.userId || uid
-    await activatePayuPro(prisma, targetUserId)
+    if (verification.userId && verification.userId !== uid) {
+      return redirectBilling("cancelled")
+    }
+    await activatePayuPro(prisma, uid, invoice)
     return redirectBilling("success")
   } catch (error) {
     log("warn", "payu callback verification failed", {
