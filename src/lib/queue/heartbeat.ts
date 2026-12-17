@@ -57,7 +57,7 @@ export async function workerHealth(db: PrismaClient, now = new Date()) {
   }
   return {
     worker: { mode, online, lastSeenAt, host: report?.host ?? null },
-    tools: report?.tools ?? null,
-    disk: report?.disk ?? null,
+    tools: online ? (report?.tools ?? null) : null,
+    disk: online ? (report?.disk ?? null) : null,
   }
 }

@@ -5,6 +5,7 @@ import { youtubeConnection } from "@/lib/youtube/google"
 import { prisma } from "@/lib/db"
 import { getSettings, publicSettings } from "@/lib/settings/store"
 import { workerHealth } from "@/lib/queue/heartbeat"
+import { serverAiSummary } from "@/lib/system/doctor"
 
 export async function GET(request: NextRequest) {
   return withUser(request, async (user) => {
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
         channelTitle: settings.youtubeChannelTitle,
         channelId: settings.youtubeChannelId,
       },
+      ai: serverAiSummary(settings.ollamaModel),
       ...(await workerHealth(prisma)),
       settings: publicSettings(settings),
       user,

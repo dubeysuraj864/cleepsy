@@ -1,6 +1,6 @@
 import cron from "node-cron"
 
-import { prepareDatabase, prisma } from "../db"
+import { prepareDatabase, prisma, resetDatabase } from "../db"
 import { refundUsage } from "../billing/plan"
 import { log } from "../log"
 import { runAnalyzeStyle } from "../styles/analyze"
@@ -11,7 +11,9 @@ import { claimNext, completeJob, failJob, recoverStaleJobs } from "./store"
 
 const globalState = globalThis as unknown as { cleepsyWorker?: boolean }
 let ticking = false
+let beating = false
 let stopping = false
+const HEARTBEAT_TIMEOUT_MS = 15_000
 const timers: Array<ReturnType<typeof setInterval>> = []
 const tasks: Array<{ stop: () => void }> = []
 
@@ -103,8 +105,8 @@ export async function tick() {
 
 async function resetOnConnectionError(error: unknown) {
   const msg = error instanceof Error ? error.message : String(error)
-  if (/connection pool|can't reach database|server has closed the connection|ECONNRESET|ETIMEDOUT/i.test(msg)) {
-    await prisma.$disconnect().catch(() => undefined)
+  if (/connection pool|can't reach database|server has closed the connection|ECONNRESET|ETIMEDOUT|timed out/i.test(msg)) {
+    await resetDatabase()
   }
 }
 
@@ -116,11 +118,23 @@ export function startWorker() {
     await prepareDatabase()
     const recovered = await recoverStaleJobs(prisma, new Date(), true)
     if (recovered.requeued || recovered.failed) log("info", "recovered jobs after startup", recovered)
-    const beat = () =>
-      void recordHeartbeat(prisma).catch(async (error) => {
-        log("warn", "heartbeat failed", { message: String(error) })
-        await resetOnConnectionError(error)
+    const beat = () => {
+      if (beating || stopping) return
+      beating = true
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Heartbeat timed out")), HEARTBEAT_TIMEOUT_MS)
       })
+      void Promise.race([recordHeartbeat(prisma), timeout])
+        .catch(async (error) => {
+          log("warn", "heartbeat failed", { message: String(error) })
+          await resetOnConnectionError(error)
+        })
+        .finally(() => {
+          if (timer) clearTimeout(timer)
+          beating = false
+        })
+    }
     beat()
     timers.push(setInterval(beat, 60_000))
     timers.push(

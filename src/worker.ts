@@ -1,5 +1,6 @@
 // Standalone job worker: `npm run worker`. Runs imports, transcription,
 // ranking, renders and uploads. Pair it with CLEEPSY_WORKER=external on the web app.
+import "./lib/env"
 import { prisma } from "./lib/db"
 import { log } from "./lib/log"
 import { startWorker, stopWorker } from "./lib/queue/worker"

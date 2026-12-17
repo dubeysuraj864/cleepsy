@@ -11,17 +11,28 @@ import { PRICING } from "@/lib/site"
 
 export function UpgradePanel({
   title = "Free limit reached",
-  description = `You've used your ${PRICING.freeVideos} free video. Upgrade to Pro for $${PRICING.proMonthlyUsd}/month, or apply a hack code for unlimited access.`,
+  description,
   billingEnabled = true,
+  paymentProvider = null,
+  proAmountInr = PRICING.proMonthlyInr,
   onUnlocked,
 }: {
   title?: string
   description?: string
   billingEnabled?: boolean
+  paymentProvider?: "payu" | "stripe" | null
+  proAmountInr?: number
   onUnlocked?: () => void | Promise<void>
 }) {
   const [code, setCode] = useState("")
   const [busy, setBusy] = useState<"" | "checkout" | "hack">("")
+  const priceLabel =
+    paymentProvider === "payu"
+      ? `₹${proAmountInr.toLocaleString("en-IN")}/mo`
+      : `$${PRICING.proMonthlyUsd}/mo`
+  const resolvedDescription =
+    description ??
+    `You've used your ${PRICING.freeVideos} free video. Upgrade to Pro for ${priceLabel}, or apply a hack code for unlimited access.`
 
   async function goCheckout() {
     setBusy("checkout")
@@ -58,7 +69,7 @@ export function UpgradePanel({
       <div>
         <p className="font-mono text-[10.5px] font-semibold tracking-[0.1em] text-primary uppercase">Plan upgrade</p>
         <h3 className="mt-1 font-display text-lg font-bold tracking-tight">{title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{resolvedDescription}</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -69,10 +80,14 @@ export function UpgradePanel({
           className="font-mono tracking-[0.06em] uppercase"
         >
           <Sparkles className="size-4" />
-          {busy === "checkout" ? "Opening Stripe…" : `Upgrade to Pro · $${PRICING.proMonthlyUsd}/mo`}
+          {busy === "checkout"
+            ? paymentProvider === "payu"
+              ? "Opening PayU…"
+              : "Opening Stripe…"
+            : `Upgrade to Pro · ${priceLabel}`}
         </Button>
         {!billingEnabled ? (
-          <span className="text-xs text-muted-foreground">Stripe isn&apos;t configured yet — use a hack code below.</span>
+          <span className="text-xs text-muted-foreground">Payment gateway isn&apos;t configured yet — use a hack code below.</span>
         ) : null}
       </div>
 

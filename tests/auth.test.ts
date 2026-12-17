@@ -108,7 +108,7 @@ describe("auth gate", () => {
   })
 
   it("keeps sign-in, marketing pages and static assets public", () => {
-    for (const pathname of ["/login", "/api/auth/invite", "/api/auth/google", "/api/auth/google/callback", "/api/auth/session", "/pricing", "/terms", "/privacy", "/_next/static/x.js", "/favicon.ico", "/hero-phone.png"]) {
+    for (const pathname of ["/login", "/api/auth/invite", "/api/auth/google", "/api/auth/google/callback", "/api/auth/session", "/api/billing/payu/callback", "/api/billing/payu/webhook", "/pricing", "/terms", "/privacy", "/_next/static/x.js", "/favicon.ico", "/hero-phone.png"]) {
       expect(gate({ pathname, headers: tunnel(), env }).action).toBe("allow")
     }
   })

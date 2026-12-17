@@ -29,6 +29,7 @@ type Overview = {
   activeJobs: { id: string; type: string; status: string; progress: number; message: string }[]
   recentClips: RecentClip[]
   youtube: { connected: boolean; channelTitle: string }
+  ai?: { provider: "claude" | "nvidia" | "ollama"; model: string; configured: boolean }
   tools: Tools | null
   worker: { mode: "inline" | "external"; online: boolean; lastSeenAt: string | null; host: string | null }
 }
@@ -259,6 +260,13 @@ function StatusLine({ data }: { data: Overview }) {
         <span className="flex items-center gap-2" title={toolList.map((tool) => `${tool.label}: ${tools[tool.key] ? "ready" : "missing"}`).join("\n")}>
           <StatusDot tone={missing.length ? "bad" : "ok"} />
           {missing.length ? `Missing: ${missing.map((tool) => tool.label).join(", ")}` : `Tools ready · ranking with ${tools.ai}`}
+        </span>
+      ) : data.ai ? (
+        <span className="flex items-center gap-2">
+          <StatusDot tone={data.ai.configured ? "ok" : "bad"} />
+          AI: {data.ai.provider}
+          {data.ai.model ? ` · ${data.ai.model}` : ""}
+          {!data.ai.configured ? " (missing key)" : ""}
         </span>
       ) : null}
       {data.worker.mode === "external" ? (
