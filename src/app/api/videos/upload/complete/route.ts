@@ -4,8 +4,9 @@ import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { HttpError } from "@/lib/http"
 import { enqueueJob } from "@/lib/queue/store"
-import { assertKey } from "@/lib/storage/blob"
+import { assertKey, isDriveKey } from "@/lib/storage/blob"
 import { storageContext } from "@/lib/storage/context"
+import { verifyUserDriveUpload } from "@/lib/storage/drive"
 
 export async function POST(request: NextRequest) {
   return withUser(request, async (user) => {
@@ -15,7 +16,8 @@ export async function POST(request: NextRequest) {
     if (!videoId || !rawKey) throw new HttpError(400, "Missing videoId or key.")
 
     const key = assertKey(rawKey)
-    if (!key.startsWith(`sources/${user.id}/${videoId}.`)) {
+    const drive = isDriveKey(key)
+    if (!drive && !key.startsWith(`sources/${user.id}/${videoId}.`)) {
       throw new HttpError(403, "Upload key does not match this video.")
     }
 
@@ -23,9 +25,15 @@ export async function POST(request: NextRequest) {
     if (!video) throw new HttpError(404, "Upload record not found.")
     if (video.status !== "uploading") throw new HttpError(409, "Upload is already finalized.")
 
-    const { store } = await storageContext(prisma, user.id)
-    if (!(await store.exists(key))) {
-      throw new HttpError(400, "Uploaded file was not found in storage.")
+    if (drive) {
+      if (!(await verifyUserDriveUpload(prisma, user.id, key, video.id))) {
+        throw new HttpError(400, "Google Drive upload could not be verified.")
+      }
+    } else {
+      const { store } = await storageContext(prisma, user.id)
+      if (!(await store.exists(key))) {
+        throw new HttpError(400, "Uploaded file was not found in storage.")
+      }
     }
 
     const queued = await prisma.$transaction(async (tx) => {

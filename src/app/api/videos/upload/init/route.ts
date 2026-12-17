@@ -10,7 +10,9 @@ import { startVideoExclusive } from "@/lib/queue/store"
 import { sourceKey } from "@/lib/storage/blob"
 import { storageContext } from "@/lib/storage/context"
 import { diskStatus } from "@/lib/storage/disk"
+import { createUserDriveResumableUpload } from "@/lib/storage/drive"
 import { styleForNewVideo } from "@/lib/styles/store"
+import { hasUserDrive } from "@/lib/youtube/google"
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024
 
@@ -18,6 +20,8 @@ export async function POST(request: NextRequest) {
   return withUser(request, async (user) => {
     const body = (await request.json().catch(() => ({}))) as {
       filename?: unknown
+      contentType?: unknown
+      sizeBytes?: unknown
       styleId?: unknown
       permissionConfirmed?: unknown
     }
@@ -27,11 +31,11 @@ export async function POST(request: NextRequest) {
     if (driver === "local" && diskStatus(local.root, settings.diskWarnThresholdGb).blocked) {
       throw new HttpError(507, "Free disk space is below 2 GB. Free some space before uploading.")
     }
-    if (driver !== "blob") {
+
+    const driveReady = driver !== "local" && (await hasUserDrive(prisma, user.id))
+    if (driver !== "blob" && !driveReady) {
       return Response.json({ mode: "proxy" })
     }
-    const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim()
-    if (!blobToken) throw new HttpError(500, "BLOB_READ_WRITE_TOKEN is missing.")
 
     const original = typeof body.filename === "string" && body.filename.trim() ? body.filename.trim() : "upload.mp4"
     const ext = /\.([a-z0-9]{2,4})$/i.exec(original)?.[1]?.toLowerCase() || "mp4"
@@ -49,6 +53,32 @@ export async function POST(request: NextRequest) {
         },
       }),
     )
+
+    if (driveReady) {
+      try {
+        const safeName = `${original.replace(/[^\w.-]+/g, "_").slice(0, 60)}-${video.id}.${ext}`
+        const { uploadUrl } = await createUserDriveResumableUpload(prisma, user.id, {
+          videoId: video.id,
+          filename: safeName,
+          contentType: typeof body.contentType === "string" ? body.contentType : undefined,
+          sizeBytes: typeof body.sizeBytes === "number" ? body.sizeBytes : undefined,
+          origin: request.headers.get("origin"),
+        })
+        return Response.json({ mode: "gdrive", videoId: video.id, uploadUrl }, { status: 201 })
+      } catch (error) {
+        if (driver !== "blob") {
+          await prisma.sourceVideo.delete({ where: { id: video.id } }).catch(() => undefined)
+          throw error
+        }
+        // Fall through to Vercel Blob only if Blob fallback is configured cleanly.
+      }
+    }
+
+    const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim()
+    if (!blobToken) {
+      await prisma.sourceVideo.delete({ where: { id: video.id } }).catch(() => undefined)
+      throw new HttpError(500, "BLOB_READ_WRITE_TOKEN is missing.")
+    }
 
     const key = sourceKey(user.id, video.id, ext)
     try {

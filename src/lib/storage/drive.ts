@@ -102,6 +102,112 @@ export async function downloadFromUserDrive(
   return target
 }
 
+/** Initiates a browser -> Google Drive resumable upload session inside the user's "Cleepsy" folder. */
+export async function createUserDriveResumableUpload(
+  db: PrismaClient,
+  userId: string,
+  input: { videoId: string; filename: string; contentType?: string; sizeBytes?: number; origin?: string | null },
+): Promise<{ uploadUrl: string }> {
+  const auth = await authorizedDriveClient(db, userId)
+  const drive = google.drive({ version: "v3", auth })
+  const folderId = await ensureCleepsyFolder(drive, userId)
+  const { token } = await auth.getAccessToken()
+  if (!token) throw new Error("Could not obtain a Google Drive access token.")
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json; charset=UTF-8",
+    "X-Upload-Content-Type": input.contentType || "video/mp4",
+  }
+  if (input.sizeBytes && Number.isFinite(input.sizeBytes) && input.sizeBytes > 0) {
+    headers["X-Upload-Content-Length"] = String(Math.round(input.sizeBytes))
+  }
+  if (input.origin) {
+    headers.Origin = input.origin
+  }
+
+  const initRes = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      name: input.filename,
+      parents: [folderId],
+      appProperties: { videoId: input.videoId, userId },
+    }),
+  })
+  if (!initRes.ok) {
+    const detail = await initRes.text().catch(() => "")
+    throw new Error(`Google Drive upload init failed (${initRes.status}): ${detail.slice(0, 300)}`)
+  }
+  const uploadUrl = initRes.headers.get("location")
+  if (!uploadUrl) throw new Error("Google Drive did not return a resumable upload location.")
+  return { uploadUrl }
+}
+
+/** Confirms a directly uploaded Google Drive file exists, is not trashed, and belongs to the expected videoId. */
+export async function verifyUserDriveUpload(
+  db: PrismaClient,
+  userId: string,
+  key: string,
+  expectedVideoId: string,
+): Promise<boolean> {
+  try {
+    const auth = await authorizedDriveClient(db, userId)
+    const drive = google.drive({ version: "v3", auth })
+    const res = await drive.files.get({ fileId: driveFileId(key), fields: "id,trashed,appProperties" })
+    return Boolean(
+      res.data.id &&
+        !res.data.trashed &&
+        res.data.appProperties?.videoId === expectedVideoId &&
+        res.data.appProperties?.userId === userId,
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Streams a private `gdrive:` file directly to the browser with HTTP Range support for seeking/downloads. */
+export async function streamFromUserDrive(
+  request: Request,
+  db: PrismaClient,
+  userId: string,
+  key: string,
+  options?: { downloadName?: string; contentType?: string },
+): Promise<Response> {
+  const auth = await authorizedDriveClient(db, userId)
+  const { token } = await auth.getAccessToken()
+  if (!token) throw new Error("Google Drive access token unavailable.")
+
+  const upstreamHeaders: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  }
+  const range = request.headers.get("range")
+  if (range) upstreamHeaders.Range = range
+
+  const upstream = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId(key))}?alt=media`,
+    { headers: upstreamHeaders },
+  )
+  if (!upstream.ok && upstream.status !== 206) {
+    return new Response("Could not load file from Google Drive.", { status: upstream.status })
+  }
+
+  const out = new Headers({
+    "content-type": options?.contentType || upstream.headers.get("content-type") || "video/mp4",
+    "accept-ranges": "bytes",
+    "cache-control": "private, max-age=0",
+  })
+  const len = upstream.headers.get("content-length")
+  if (len) out.set("content-length", len)
+  const contentRange = upstream.headers.get("content-range")
+  if (contentRange) out.set("content-range", contentRange)
+  if (options?.downloadName) {
+    const safeName = options.downloadName.replace(/["\r\n]/g, "")
+    out.set("content-disposition", `attachment; filename="${safeName}"`)
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: out })
+}
+
 export async function existsInUserDrive(db: PrismaClient, userId: string, key: string): Promise<boolean> {
   try {
     const auth = await authorizedDriveClient(db, userId)
@@ -156,10 +262,12 @@ export function withUserDrive(db: PrismaClient, userId: string, base: BlobStore)
       return base.delete(key)
     },
     async signedUrl(key, options) {
-      if (isDriveKey(key)) {
-        return `https://drive.google.com/uc?id=${encodeURIComponent(driveFileId(key))}&export=download`
-      }
+      if (isDriveKey(key)) return null
       return base.signedUrl(key, options)
+    },
+    async streamResponse(request, key, options) {
+      if (isDriveKey(key)) return streamFromUserDrive(request, db, userId, key, options)
+      throw new Error(`Unsupported stream key: ${key}`)
     },
     localPath(key) {
       if (isDriveKey(key)) return null

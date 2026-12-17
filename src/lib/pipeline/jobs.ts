@@ -104,7 +104,7 @@ export async function runImport(db: PrismaClient, job: Job) {
   if (!video) throw new PermanentError("Source video is gone.")
   if (!video.permissionConfirmed) throw new PermanentError("Permission was not confirmed.")
   const settings = await getSettings(db, video.userId)
-  const { local: storage, store } = await storageContext(db)
+  const { local: storage, store } = await storageContext(db, video.userId)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to download a video.")
   const key = sourceKey(video.userId, video.id)
@@ -216,7 +216,17 @@ export async function runImport(db: PrismaClient, job: Job) {
   if (savedKey === key) {
     await pruneCompletedBlobSources(db).catch(() => 0)
     await updateJobProgress(db, job.id, 95, "Saving the source video")
-    await commitFile(store, key, output, storage.cache)
+    try {
+      await commitFile(store, key, output, storage.cache)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/quota exceeded|store has been suspended/i.test(message)) {
+        throw new PermanentError(
+          "Default server storage is full/suspended. Enable Google Drive API on your Google Cloud project or configure R2 in Settings.",
+        )
+      }
+      throw error
+    }
   }
   await db.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: savedKey, status: "imported", error: "" } })
   await enqueueJob(db, { type: "process_video", sourceVideoId: video.id, unique: true })
@@ -435,26 +445,43 @@ export async function runRender(db: PrismaClient, job: Job) {
   }
   await pruneCompletedBlobSources(db).catch(() => 0)
   await updateJobProgress(db, job.id, 90, "Saving the Short")
-  try {
-    await commitFile(store, key, rendered.outputPath, storage.cache)
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (/quota exceeded/i.test(message)) {
-      throw new PermanentError(
-        "Vercel Blob 1 GB storage is full. Go to Settings → Storage and click 'Delete published renders' (or delete old clips in Library), then click Regenerate.",
-      )
+  let outputKey = key
+  if (await hasUserDrive(db, clip.userId)) {
+    try {
+      const filename = `${(clip.title || "short").replace(/[^\w.-]+/g, "_").slice(0, 60)}-${clip.id}.mp4`
+      outputKey = await uploadFileToUserDrive(db, clip.userId, rendered.outputPath, filename)
+      await mkdir(storage.cache, { recursive: true })
+      await rename(rendered.outputPath, cachePath(outputKey, storage.cache)).catch(() => rm(rendered.outputPath, { force: true }))
+    } catch (error) {
+      log("warn", "user google drive clip upload failed, falling back to default storage", {
+        clipId: clip.id,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      outputKey = key
     }
-    throw error
+  }
+  if (outputKey === key) {
+    try {
+      await commitFile(store, key, rendered.outputPath, storage.cache)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/quota exceeded|store has been suspended/i.test(message)) {
+        throw new PermanentError(
+          "Vercel Blob storage limit reached or suspended. Connect Google Drive (and ensure Drive API is enabled in Google Cloud Console) or configure R2 in Settings.",
+        )
+      }
+      throw error
+    }
   }
   const status = settings.manualReview ? "ready" : "approved"
   await db.clip.update({
     where: { id: clip.id },
-    data: { outputKey: key, renderedAt: new Date(), status, error: "" },
+    data: { outputKey, renderedAt: new Date(), status, error: "" },
   })
   if (!settings.manualReview && settings.publishFrequency === "after_approval") {
     await scheduleApprovedClip(db, clip.id)
   }
-  if (settings.deleteSourcesAfterSuccess || store.kind === "blob") {
+  if (outputKey.startsWith("gdrive:") || settings.deleteSourcesAfterSuccess || store.kind === "blob") {
     await maybeDeleteSource(db, clip.sourceVideoId)
   }
   return { outputKey: key, durationSec: rendered.durationSec }

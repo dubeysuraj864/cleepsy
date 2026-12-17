@@ -45,6 +45,9 @@ export async function serveObject(
 ) {
   const signed = await store.signedUrl(key, { expiresInSec: 3600, downloadName: options?.downloadName })
   if (signed) return new Response(null, { status: 302, headers: { location: signed, "cache-control": "private, no-store" } })
+  if (store.streamResponse && key.startsWith("gdrive:")) {
+    return store.streamResponse(request, key, options)
+  }
   const filePath = store.localPath(key)
   if (!filePath) throw new Error("Storage has neither a URL nor a local file for this object.")
   return streamFile(request, filePath, options?.contentType)

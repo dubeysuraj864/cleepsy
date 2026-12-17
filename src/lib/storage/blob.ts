@@ -33,6 +33,12 @@ export interface BlobStore {
   delete(key: string): Promise<void>
   /** A temporary URL for the browser, or null when the app should stream the file itself. */
   signedUrl(key: string, options?: { expiresInSec?: number; downloadName?: string }): Promise<string | null>
+  /** Streams a remote private object (such as Google Drive `gdrive:` keys) directly with Range support. */
+  streamResponse?(
+    request: Request,
+    key: string,
+    options?: { downloadName?: string; contentType?: string },
+  ): Promise<Response>
   /** Absolute path for a key with the local store; null otherwise. */
   localPath(key: string): string | null
 }
