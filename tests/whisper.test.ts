@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { buildWhisperArgs, collapseRepeats, dropHallucinations, isEnglishOnlyModel, remapWords, tidyWords } from "../src/lib/whisper/whisper"
+import {
+  buildWhisperArgs,
+  collapseRepeats,
+  dropHallucinations,
+  isEnglishOnlyModel,
+  isUrduTranscript,
+  normalizeWhisperLanguage,
+  remapWords,
+  tidyWords,
+} from "../src/lib/whisper/whisper"
 
 const w = (text: string, start: number, end = start + 0.2) => ({ text, start, end })
 
@@ -54,5 +63,14 @@ describe("whisper transcript cleanup", () => {
     expect(args.join(" ")).toContain("-mc 0")
     expect(isEnglishOnlyModel("/m/ggml-base.en.bin")).toBe(true)
     expect(buildWhisperArgs({ model: "/m/ggml-base.en.bin", wav: "a.wav", outputBase: "o", threads: 4 }).join(" ")).toContain("-l en")
+  })
+
+  it("never uses Urdu and maps Urdu detection or Perso-Arabic script back to Hindi", () => {
+    expect(normalizeWhisperLanguage("ur")).toBe("hi")
+    expect(normalizeWhisperLanguage("Urdu")).toBe("hi")
+    expect(buildWhisperArgs({ model: "/m/ggml-large-v3-turbo-q5_0.bin", wav: "a.wav", outputBase: "o", threads: 4, language: "ur" }).join(" ")).toContain("-l hi")
+    expect(isUrduTranscript({ result: { language: "ur" } }, [])).toBe(true)
+    expect(isUrduTranscript({ result: { language: "hi" } }, [{ start: 0, end: 1, text: "تمہیں اکیلاپن" }])).toBe(true)
+    expect(isUrduTranscript({ result: { language: "hi" } }, [{ start: 0, end: 1, text: "अकेले रहो" }])).toBe(false)
   })
 })

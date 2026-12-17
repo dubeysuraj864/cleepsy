@@ -7,6 +7,14 @@ import { api, formatClock } from "@/components/format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/page"
 import { Textarea } from "@/components/ui/textarea"
@@ -55,6 +63,8 @@ export function LibraryPage() {
   const [clips, setClips] = useState<Clip[]>([])
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
 
   async function load() {
     try {
@@ -93,6 +103,42 @@ export function LibraryPage() {
       await load()
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "Save failed")
+    }
+  }
+
+  async function saveMetadata(clip: Clip) {
+    await api(`/api/clips/${clip.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        title: clip.title,
+        description: clip.description,
+        hashtags: clip.hashtags,
+      }),
+    })
+  }
+
+  async function uploadNow(clip: Clip, confirmPublic = false) {
+    setBusyId(clip.id)
+    try {
+      await saveMetadata(clip)
+      const response = await fetch("/api/youtube/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ clipId: clip.id, confirmPublic }),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; created?: boolean }
+      if (response.status === 409) {
+        setConfirmUploadClipId(clip.id)
+        return
+      }
+      if (!response.ok) throw new Error(body.error || "Upload failed")
+      setConfirmUploadClipId(null)
+      toast.success(body.created === false ? "Upload already queued" : "Upload queued")
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Upload failed")
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -200,14 +246,22 @@ export function LibraryPage() {
                 </div>
                 {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <Button size="sm" onClick={() => save(clip)}>Save</Button>
+                  <Button size="sm" disabled={busyId === clip.id} onClick={() => save(clip)}>Save</Button>
                   <Button
                     size="sm"
                     variant="secondary"
+                    disabled={busyId === clip.id}
                     onClick={async () => {
-                      await save(clip)
-                      await api(`/api/clips/${clip.id}/render`, { method: "POST" })
-                      toast.success("Render queued")
+                      setBusyId(clip.id)
+                      try {
+                        await save(clip)
+                        await api(`/api/clips/${clip.id}/render`, { method: "POST" })
+                        toast.success("Render queued")
+                      } catch (reason) {
+                        toast.error(reason instanceof Error ? reason.message : "Regenerate failed")
+                      } finally {
+                        setBusyId(null)
+                      }
                     }}
                   >
                     Regenerate
@@ -215,22 +269,45 @@ export function LibraryPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!clip.outputKey}
+                    disabled={!clip.outputKey || clip.status === "approved" || clip.status === "uploaded" || busyId === clip.id}
                     onClick={async () => {
-                      await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
-                      toast.success("Approved")
-                      await load()
+                      setBusyId(clip.id)
+                      try {
+                        await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
+                        toast.success("Approved")
+                        await load()
+                      } catch (reason) {
+                        toast.error(reason instanceof Error ? reason.message : "Approve failed")
+                      } finally {
+                        setBusyId(null)
+                      }
                     }}
                   >
-                    Approve
+                    {clip.status === "uploaded" ? "Uploaded" : clip.status === "approved" ? "Approved" : "Approve"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={!clip.outputKey || clip.status === "uploaded" || busyId === clip.id}
+                    onClick={() => void uploadNow(clip, false)}
+                  >
+                    {clip.status === "uploaded" ? "Uploaded" : busyId === clip.id ? "Queuing…" : "Upload now"}
                   </Button>
                   <Button
                     size="sm"
                     variant="destructive"
+                    disabled={busyId === clip.id}
                     onClick={async () => {
-                      await api(`/api/clips/${clip.id}`, { method: "DELETE" })
-                      toast.success("Deleted locally")
-                      await load()
+                      setBusyId(clip.id)
+                      try {
+                        await api(`/api/clips/${clip.id}`, { method: "DELETE" })
+                        toast.success("Deleted locally")
+                        await load()
+                      } catch (reason) {
+                        toast.error(reason instanceof Error ? reason.message : "Delete failed")
+                      } finally {
+                        setBusyId(null)
+                      }
                     }}
                   >
                     Delete
@@ -241,6 +318,27 @@ export function LibraryPage() {
           </Card>
         ))}
       </div>
+      <Dialog open={confirmUploadClipId !== null} onOpenChange={(open) => !open && setConfirmUploadClipId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm first public upload</DialogTitle>
+            <DialogDescription>
+              Your default YouTube privacy is public. This queues the Short directly to your connected channel.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmUploadClipId(null)}>Cancel</Button>
+            <Button
+              onClick={() => {
+                const clip = clips.find((c) => c.id === confirmUploadClipId)
+                if (clip) void uploadNow(clip, true)
+              }}
+            >
+              Upload public Short
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
