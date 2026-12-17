@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { uploadSourceVideo } from "@/lib/client/upload-video"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -60,7 +61,7 @@ export function CreatePage() {
   useEffect(() => {
     // A finished download hands over to processing, so keep watching the video until that starts.
     const handingOver = job?.type === "import_youtube" && job.status === "succeeded"
-    if (!job || (!ACTIVE.has(job.status) && !handingOver)) return
+    if (!job || job.id === "uploading" || (!ACTIVE.has(job.status) && !handingOver)) return
     const timer = setInterval(() => {
       api<{ job: Job }>(`/api/jobs/${job.id}`)
         .then((body) => setJob(body.job))
@@ -102,22 +103,21 @@ export function CreatePage() {
     if (!file) return
     setBusy(true)
     try {
-      const response = await fetch("/api/videos/upload", {
-        method: "POST",
-        headers: {
-          "x-permission-confirmed": "yes",
-          "x-filename": encodeURIComponent(file.name),
-          "x-style-id": styleId || "none",
-          "content-type": file.type || "application/octet-stream",
-        },
-        body: file,
+      const data = await uploadSourceVideo(file, styleId || "none", (pct) => {
+        setJob({
+          id: "uploading",
+          status: "running",
+          progress: Math.round(pct * 100),
+          message: `Uploading video (${Math.round(pct * 100)}%)`,
+          error: "",
+          type: "process_video",
+        })
       })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || "Upload failed")
       setVideoId(data.videoId)
       setJob({ id: data.jobId, status: "pending", progress: 0, message: "Queued", error: "", type: "process_video" })
       toast.success("File stored. Transcription is queued.")
     } catch (error) {
+      setJob((current) => (current?.id === "uploading" ? null : current))
       toast.error(error instanceof Error ? error.message : "Upload failed")
     } finally {
       setBusy(false)
@@ -134,7 +134,7 @@ export function CreatePage() {
           Create clips
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Paste a YouTube link you are allowed to reuse, or choose a file already on this Mac. Cleepsy will not try to get around a private, age-gated, or protected video.
+          Paste a YouTube link you are allowed to reuse, or choose a file already on your device. Cleepsy will not try to get around a private, age-gated, or protected video.
         </p>
       </header>
       <section className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-border bg-card px-4 py-3">
