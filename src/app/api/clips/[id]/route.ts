@@ -4,6 +4,8 @@ import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { HttpError, readJson } from "@/lib/http"
 import { normalizeHashtags } from "@/lib/highlights/parse"
+import { maybeDeleteSource } from "@/lib/pipeline/jobs"
+import { getSettings } from "@/lib/settings/store"
 import { storageContext } from "@/lib/storage/context"
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
@@ -46,11 +48,15 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     const { id } = await context.params
     const clip = await prisma.clip.findFirst({ where: { id, userId: user.id } })
     if (!clip) throw new HttpError(404, "Clip not found.")
+    const { store } = await storageContext(prisma)
     if (clip.outputKey) {
-      const { store } = await storageContext(prisma)
       await store.delete(clip.outputKey).catch(() => undefined)
     }
     await prisma.clip.delete({ where: { id } })
+    const settings = await getSettings(prisma, user.id)
+    if (settings.deleteSourcesAfterSuccess || store.kind === "blob") {
+      await maybeDeleteSource(prisma, clip.sourceVideoId).catch(() => undefined)
+    }
     return Response.json({ ok: true })
   })
 }
