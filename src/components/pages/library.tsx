@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, formatClock } from "@/components/format"
@@ -65,11 +65,26 @@ export function LibraryPage() {
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
+  const dirtyIdsRef = useRef<Set<string>>(new Set())
 
   async function load() {
     try {
       const body = await api<{ clips: Clip[] }>("/api/clips")
-      setClips(body.clips)
+      setClips((previous) =>
+        body.clips.map((serverClip) => {
+          if (!dirtyIdsRef.current.has(serverClip.id)) return serverClip
+          const local = previous.find((c) => c.id === serverClip.id)
+          if (!local) return serverClip
+          return {
+            ...serverClip,
+            title: local.title,
+            description: local.description,
+            hashtags: local.hashtags,
+            startSec: local.startSec,
+            endSec: local.endSec,
+          }
+        }),
+      )
       setError("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load clips")
@@ -99,6 +114,7 @@ export function LibraryPage() {
           endSec: clip.endSec,
         }),
       })
+      dirtyIdsRef.current.delete(clip.id)
       toast.success("Clip saved")
       await load()
     } catch (reason) {
@@ -115,6 +131,7 @@ export function LibraryPage() {
         hashtags: clip.hashtags,
       }),
     })
+    dirtyIdsRef.current.delete(clip.id)
   }
 
   async function uploadNow(clip: Clip, confirmPublic = false) {
@@ -143,6 +160,7 @@ export function LibraryPage() {
   }
 
   function update(id: string, patch: Partial<Clip>) {
+    dirtyIdsRef.current.add(id)
     setClips((current) => current.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)))
   }
 

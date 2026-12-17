@@ -58,6 +58,20 @@ export function SettingsPage() {
     setSettings((current) => (current ? { ...current, [key]: value } : current))
   }
 
+  async function setAndSave<K extends string>(key: K, value: Settings[K]) {
+    set(key, value)
+    try {
+      const body = await api<{ settings: Settings }>("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ [key]: value }),
+      })
+      setSettings(body.settings)
+      toast.success("Settings saved")
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Save failed")
+    }
+  }
+
   async function save(extra?: Record<string, unknown>) {
     if (!settings) return
     try {
@@ -188,10 +202,10 @@ export function SettingsPage() {
           <CardDescription>Manual review and private privacy are the defaults. A daily run uses the machine clock.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
-          <Toggle label="Manual review" checked={Boolean(settings.manualReview)} onChange={(value) => set("manualReview", value)} />
-          <Choice label="Frequency" value={String(settings.publishFrequency)} options={["manual", "daily", "after_approval"]} onChange={(value) => set("publishFrequency", value)} />
+          <Toggle label="Manual review" checked={Boolean(settings.manualReview)} onChange={(value) => void setAndSave("manualReview", value)} />
+          <Choice label="Frequency" value={String(settings.publishFrequency)} options={["manual", "daily", "after_approval"]} onChange={(value) => void setAndSave("publishFrequency", value)} />
           <Field label="Schedule time" value={String(settings.scheduleTime)} onChange={(value) => set("scheduleTime", value)} />
-          <Choice label="Default privacy" value={String(settings.defaultPrivacy)} options={["private", "unlisted", "public"]} onChange={(value) => set("defaultPrivacy", value)} />
+          <Choice label="Default privacy" value={String(settings.defaultPrivacy)} options={["private", "unlisted", "public"]} onChange={(value) => void setAndSave("defaultPrivacy", value)} />
           <Toggle
             label="Allow unattended public publishing"
             checked={Boolean(settings.allowUnattendedPublic)}
