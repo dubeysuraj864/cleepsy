@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server"
 import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { readJson } from "@/lib/http"
+import { pruneCompletedBlobSources } from "@/lib/pipeline/jobs"
 import { storageContext } from "@/lib/storage/context"
 import { cleanTemp } from "@/lib/storage/disk"
 
@@ -14,13 +15,23 @@ export async function POST(request: NextRequest) {
     const tempRemoved = user.role === "admin" ? await cleanTemp(storage.root, 0) : 0
     let rendersRemoved = 0
     if (body.publishedRenders) {
-      const uploads = await prisma.upload.findMany({ where: { userId: user.id, status: "uploaded" }, include: { clip: true } })
-      for (const upload of uploads) {
-        if (!upload.clip.outputKey) continue
-        await store.delete(upload.clip.outputKey)
-        await prisma.clip.update({ where: { id: upload.clipId }, data: { outputKey: "" } })
+      const publishedClips = await prisma.clip.findMany({
+        where: {
+          userId: user.id,
+          outputKey: { not: "" },
+          OR: [
+            { status: { in: ["published", "uploaded"] } },
+            { uploads: { some: { status: { in: ["uploaded", "scheduled"] } } } },
+          ],
+        },
+        select: { id: true, outputKey: true },
+      })
+      for (const clip of publishedClips) {
+        await store.delete(clip.outputKey).catch(() => undefined)
+        await prisma.clip.update({ where: { id: clip.id }, data: { outputKey: "" } })
         rendersRemoved += 1
       }
+      await pruneCompletedBlobSources(prisma).catch(() => 0)
     }
     return Response.json({ tempRemoved, rendersRemoved })
   })

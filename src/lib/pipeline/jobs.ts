@@ -195,6 +195,7 @@ export async function runImport(db: PrismaClient, job: Job) {
       throw new PermanentError(downloadFailureMessage(message))
     }
   }
+  await pruneCompletedBlobSources(db).catch(() => 0)
   await updateJobProgress(db, job.id, 95, "Saving the source video")
   await commitFile(store, key, output, storage.cache)
   await db.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: key, status: "imported", error: "" } })
@@ -412,8 +413,19 @@ export async function runRender(db: PrismaClient, job: Job) {
     await rm(subtitlePath, { force: true })
     await style?.cleanup()
   }
+  await pruneCompletedBlobSources(db).catch(() => 0)
   await updateJobProgress(db, job.id, 90, "Saving the Short")
-  await commitFile(store, key, rendered.outputPath, storage.cache)
+  try {
+    await commitFile(store, key, rendered.outputPath, storage.cache)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/quota exceeded/i.test(message)) {
+      throw new PermanentError(
+        "Vercel Blob 1 GB storage is full. Go to Settings → Storage and click 'Delete published renders' (or delete old clips in Library), then click Regenerate.",
+      )
+    }
+    throw error
+  }
   const status = settings.manualReview ? "ready" : "approved"
   await db.clip.update({
     where: { id: clip.id },
@@ -422,16 +434,38 @@ export async function runRender(db: PrismaClient, job: Job) {
   if (!settings.manualReview && settings.publishFrequency === "after_approval") {
     await scheduleApprovedClip(db, clip.id)
   }
-  if (settings.deleteSourcesAfterSuccess) await maybeDeleteSource(db, clip.sourceVideoId)
+  if (settings.deleteSourcesAfterSuccess || store.kind === "blob") {
+    await maybeDeleteSource(db, clip.sourceVideoId)
+  }
   return { outputKey: key, durationSec: rendered.durationSec }
 }
 
-async function maybeDeleteSource(db: PrismaClient, videoId: string) {
+export async function maybeDeleteSource(db: PrismaClient, videoId: string) {
   const pending = await db.clip.count({
-    where: { sourceVideoId: videoId, status: { in: ["candidate", "rendering"] } },
+    where: { sourceVideoId: videoId, status: { in: ["candidate", "rendering", "failed"] } },
   })
   if (pending > 0) return
   await deleteSource(db, videoId)
+}
+
+export async function pruneCompletedBlobSources(db: PrismaClient) {
+  const { store } = await storageContext(db)
+  if (store.kind !== "blob") return 0
+  const videos = await db.sourceVideo.findMany({
+    where: {
+      sourceKey: { not: "" },
+      status: { in: ["ready", "failed"] },
+      clips: { none: { status: { in: ["candidate", "rendering", "failed"] } } },
+      jobs: { none: { status: { in: ["pending", "running"] } } },
+    },
+    select: { id: true },
+    take: 100,
+  })
+  let removed = 0
+  for (const video of videos) {
+    if (await deleteSource(db, video.id).catch(() => false)) removed += 1
+  }
+  return removed
 }
 
 /** Removes a source file (and its worker copy) but keeps the transcript and clips. */
@@ -521,8 +555,9 @@ export async function runCleanup(db: PrismaClient, now = new Date()) {
   const { local } = await storageContext(db)
   const removed = await cleanTemp(local.root, 30 * 60 * 1000)
   const cached = await cleanTemp(local.root, 6 * 60 * 60 * 1000, "cache")
+  const blobSourcesRemoved = await pruneCompletedBlobSources(db).catch(() => 0)
   const retention = await applyRetention(db, now)
-  return { removed, cached, ...retention }
+  return { removed, cached, blobSourcesRemoved, ...retention }
 }
 
 /**
