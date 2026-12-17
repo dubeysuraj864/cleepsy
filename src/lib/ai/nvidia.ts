@@ -1,7 +1,7 @@
 import type { JsonModel } from "../highlights/types"
 
 /** Model & endpoint from https://build.nvidia.com/moonshotai/kimi-k3_1-pro */
-export const DEFAULT_NVIDIA_MODEL = "moonshotai/kimi-k3_1-pro"
+export const DEFAULT_NVIDIA_MODEL = "moonshotai/kimi-k3.1-pro"
 export const DEFAULT_NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
 
 const SYSTEM =
@@ -82,7 +82,7 @@ async function callNvidiaChat(input: {
   }
   const url = `${input.baseUrl}/chat/completions`
   let lastError: Error | null = null
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -107,7 +107,7 @@ async function callNvidiaChat(input: {
 
     const bodyText = await response.text().catch(() => "")
     const detail = parseErrorDetail(bodyText) || `HTTP ${response.status}`
-    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
+    if ((response.status === 429 || response.status >= 500) && attempt < 3) {
       lastError = new Error(`NVIDIA API returned ${detail}`)
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs(response, attempt)))
       continue

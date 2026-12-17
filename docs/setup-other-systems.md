@@ -32,7 +32,7 @@ Cleepsy is deployed to **Vercel** for the web dashboard and API routes (`CLEEPSY
    - `https://<your-vercel-domain>/api/auth/google/callback`
    - `https://<your-vercel-domain>/api/youtube/callback`
 4. **AI Highlight Ranking & Style Vision Analysis**:
-   - **Cloud (free tier, recommended for headless/Docker workers):** `AI_PROVIDER="nvidia"` + `NVIDIA_API_KEY` (defaults to `moonshotai/kimi-k3_1-pro` via `https://integrate.api.nvidia.com/v1` — no local Ollama needed)
+   - **Cloud (free tier, recommended for headless/Docker workers):** `AI_PROVIDER="nvidia"` + `NVIDIA_API_KEY` (defaults to `moonshotai/kimi-k3.1-pro` via `https://integrate.api.nvidia.com/v1` — no local Ollama needed)
    - **Cloud (Anthropic):** `AI_PROVIDER="claude"` + `ANTHROPIC_API_KEY`
    - **Local (on a laptop/desktop):** `AI_PROVIDER="ollama"` + `OLLAMA_BASE_URL="http://127.0.0.1:11434"` + `OLLAMA_MODEL="llama3.2:3b"`
 5. **Secrets** (must match across Vercel and every worker):
@@ -154,7 +154,7 @@ docker run -d --restart unless-stopped --name cleepsy-worker --env-file .env.wor
   R2_ACCESS_KEY_ID=...
   R2_SECRET_ACCESS_KEY=...
   AI_PROVIDER=nvidia
-  AI_MODEL=moonshotai/kimi-k3_1-pro
+  AI_MODEL=moonshotai/kimi-k3.1-pro
   NVIDIA_API_KEY=...
   GOOGLE_CLIENT_ID=...
   GOOGLE_CLIENT_SECRET=...
@@ -181,7 +181,7 @@ If you deploy the web frontend on another Vercel team/account:
    - `CLEEPSY_WORKER="external"`
    - `STORAGE_DIR="/tmp/cleepsy-storage"`
    - `STORAGE_DRIVER="r2"` + `R2_*` (or `"local"` temporarily before R2 is set up)
-   - `AI_PROVIDER="nvidia"` + `NVIDIA_API_KEY` (`AI_MODEL="moonshotai/kimi-k3_1-pro"`) or `AI_PROVIDER="claude"` + `ANTHROPIC_API_KEY`
+   - `AI_PROVIDER="nvidia"` + `NVIDIA_API_KEY` (`AI_MODEL="moonshotai/kimi-k3.1-pro"`) or `AI_PROVIDER="claude"` + `ANTHROPIC_API_KEY`
 5. Add both callback URLs in Google Cloud Console under your OAuth 2.0 Client's **Authorized redirect URIs**.
 
 ---
