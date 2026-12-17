@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "bash scripts/with-ffmpeg.sh next dev -H 127.0.0.1 -p 43123",
-    "build": "prisma generate && next build",
+    "build": "prisma generate && npm run build:worker && next build",
+    "build:worker": "node scripts/build-worker.mjs",
     "start": "bash scripts/with-ffmpeg.sh next start -H 127.0.0.1 -p 43123",
     "lint": "eslint",
     "test": "bash scripts/with-ffmpeg.sh vitest run",
@@ -26,6 +27,7 @@
     "@base-ui/react": "^1.9.0",
     "@prisma/client": "^6.19.3",
     "@vercel/blob": "^2.9.0",
+    "@vercel/sandbox": "^5.4.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "googleapis": "^190.0.0",

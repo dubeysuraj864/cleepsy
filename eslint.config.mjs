@@ -12,9 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // whisper.cpp checkout and local media: not ours, not in git.
+    // whisper.cpp checkout, local media, and built worker bundle.
     "vendor/**",
     "data/**",
+    "assets/worker/**",
   ]),
 ]);
 

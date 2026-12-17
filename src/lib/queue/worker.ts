@@ -45,16 +45,16 @@ async function refundIfFinal(job: NonNullable<Awaited<ReturnType<typeof claimNex
   }
 }
 
-export async function tick() {
-  if (ticking || stopping) return
+export async function tick(): Promise<boolean> {
+  if (ticking || stopping) return false
   ticking = true
   try {
     const job = await claimNext(prisma)
-    if (!job) return
+    if (!job) return false
     try {
       const result = await dispatch(job)
       if (result && typeof result === "object" && "deferred" in result && result.deferred && "runAt" in result) {
-        await prisma.job.update({
+          await prisma.job.update({
           where: { id: job.id },
           data: {
             status: "pending",
@@ -65,9 +65,10 @@ export async function tick() {
             message: "Waiting for the scheduled time",
           },
         })
-        return
+        return true
       }
       await completeJob(prisma, job.id, result)
+      return true
     } catch (error) {
       await failJob(prisma, job.id, error)
       await refundIfFinal(job).catch((refundError) =>
@@ -101,6 +102,7 @@ export async function tick() {
   } finally {
     ticking = false
   }
+  return true
 }
 
 async function resetOnConnectionError(error: unknown) {
@@ -173,4 +175,76 @@ export async function stopWorker(graceMs = 25_000) {
   while (ticking && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 250))
   globalState.cleepsyWorker = false
   return { finished: !ticking }
+}
+
+/**
+ * Runs until all due jobs are finished and no new job arrives within `idleGraceMs`,
+ * used by ephemeral/on-demand workers (e.g. Vercel Sandbox) before scaling down.
+ */
+export async function drainWorker(opts?: { idleGraceMs?: number }) {
+  if (process.env.CLEEPSY_DISABLE_WORKER === "1") return { processed: 0 }
+  const idleGraceMs = opts?.idleGraceMs ?? 10_000
+  await prepareDatabase()
+  const recovered = await recoverStaleJobs(prisma, new Date(), true)
+  if (recovered.requeued || recovered.failed) log("info", "recovered jobs after startup", recovered)
+
+  const sendHeartbeat = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Heartbeat timed out")), HEARTBEAT_TIMEOUT_MS)
+    })
+    try {
+      await Promise.race([recordHeartbeat(prisma), timeout])
+    } catch (error) {
+      log("warn", "heartbeat failed", { message: String(error) })
+      await resetOnConnectionError(error)
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  await sendHeartbeat()
+  const beatTimer = setInterval(() => {
+    if (!stopping) void sendHeartbeat()
+  }, 45_000)
+
+  let processed = 0
+  try {
+    await scanSchedules(prisma).catch((error) => log("error", "schedule scan failed", { message: String(error) }))
+    while (!stopping) {
+      const didWork = await tick().catch(async (error) => {
+        log("error", "worker tick failed", { message: String(error) })
+        await resetOnConnectionError(error)
+        return false
+      })
+      if (didWork) {
+        processed += 1
+        continue
+      }
+      await scanSchedules(prisma).catch((error) => log("error", "schedule scan failed", { message: String(error) }))
+      const active = await prisma.job
+        .count({ where: { status: { in: ["pending", "running"] }, nextRunAt: { lte: new Date() } } })
+        .catch(() => 0)
+      if (active > 0) continue
+
+      const deadline = Date.now() + idleGraceMs
+      let foundMore = false
+      while (!stopping && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        const pendingNow = await prisma.job
+          .count({ where: { status: { in: ["pending", "running"] }, nextRunAt: { lte: new Date() } } })
+          .catch(() => 0)
+        if (pendingNow > 0) {
+          foundMore = true
+          break
+        }
+      }
+      if (!foundMore) break
+    }
+    await runCleanup(prisma).catch(() => undefined)
+    await sendHeartbeat()
+  } finally {
+    clearInterval(beatTimer)
+  }
+  return { processed }
 }
