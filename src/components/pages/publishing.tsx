@@ -1,10 +1,12 @@
 "use client"
 
-import { CalendarClock, Loader2, Pencil, Send } from "lucide-react"
+import { CalendarClock, Check, Copy, Download, ExternalLink, Loader2, Pencil, Send } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { QUOTA_COSTS } from "@/lib/constants"
+import { formatStudioDescription, youtubeStudioUploadUrl } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -25,10 +27,12 @@ import { Textarea } from "@/components/ui/textarea"
 
 type Status = {
   connected: boolean
+  channelId?: string
   channelTitle: string
   quota: { used: number; limit: number; remaining: number }
   uploads: {
     id: string
+    platform?: string
     status: string
     privacy: string
     title: string
@@ -69,6 +73,9 @@ export function PublishingPage() {
   const [editingClip, setEditingClip] = useState<Clip | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [uploadingClipId, setUploadingClipId] = useState<string | null>(null)
+  const [manualClip, setManualClip] = useState<Clip | null>(null)
+  const [manualYoutubeUrl, setManualYoutubeUrl] = useState("")
+  const [savingManual, setSavingManual] = useState(false)
 
   async function load() {
     try {
@@ -192,10 +199,43 @@ export function PublishingPage() {
     void upload(clipId, privacy === "public")
   }
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`${label} copied`)
+    } catch {
+      toast.error(`Could not copy ${label.toLowerCase()}`)
+    }
+  }
+
+  async function markManualUpload() {
+    if (!manualClip) return
+    setSavingManual(true)
+    try {
+      await api(`/api/clips/${manualClip.id}/manual-publish`, {
+        method: "POST",
+        body: JSON.stringify({
+          youtubeUrl: manualYoutubeUrl.trim(),
+          privacy,
+        }),
+      })
+      toast.success("Marked as uploaded via YouTube Studio")
+      setManualClip(null)
+      setManualYoutubeUrl("")
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Could not mark uploaded")
+    } finally {
+      setSavingManual(false)
+    }
+  }
+
   if (error && !status) return <p className="border border-destructive bg-destructive/10 px-4 py-3 font-mono text-xs text-destructive">{error}</p>
   if (!status) return <PageSkeleton cards={3} />
 
   const quotaWidth = Math.min(100, (status.quota.used / Math.max(1, status.quota.limit)) * 100)
+  const uploadsLeftToday = Math.floor(status.quota.remaining / QUOTA_COSTS.videosInsert)
+  const studioUrl = youtubeStudioUploadUrl(status.channelId)
 
   return (
     <div className="animate-rise space-y-5">
@@ -214,7 +254,7 @@ export function PublishingPage() {
         <CardHeader className="border-b border-border pb-3">
           <CardTitle>{status.connected ? status.channelTitle || "Connected channel" : "YouTube is not connected"}</CardTitle>
           <CardDescription>
-            Quota today: {status.quota.used.toLocaleString()} / {status.quota.limit.toLocaleString()} units. One upload costs 1,600.
+            API quota today: {status.quota.used.toLocaleString()} / {status.quota.limit.toLocaleString()} units ({uploadsLeftToday} API upload{uploadsLeftToday === 1 ? "" : "s"} left · 1,600 units each).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -226,6 +266,11 @@ export function PublishingPage() {
           <div className="h-2.5 overflow-hidden border border-border bg-muted">
             <div className="h-full bg-primary transition-all" style={{ width: `${quotaWidth}%` }} />
           </div>
+          <p className="text-xs text-muted-foreground">
+            {uploadsLeftToday === 0
+              ? "Today's free YouTube Data API quota is full. Upload extra clips free in YouTube Studio (uses 0 API quota), or schedule API uploads for tomorrow."
+              : "Want to save API quota or upload more than 6 clips a day? Download the MP4 and upload directly in YouTube Studio for free (0 API units)."}
+          </p>
           <div className="flex flex-wrap gap-2">
             {!status.connected && <Button onClick={connect}>Connect YouTube</Button>}
             {status.connected && (
@@ -240,6 +285,15 @@ export function PublishingPage() {
                 Disconnect
               </Button>
             )}
+            <a
+              href={studioUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 border border-border px-3 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
+            >
+              Open YouTube Studio
+              <ExternalLink className="size-3.5" />
+            </a>
           </div>
         </CardContent>
       </Card>
@@ -323,14 +377,59 @@ export function PublishingPage() {
                     <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{clip.description}</p>
                   ) : null}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="outline" disabled={isUploading} onClick={() => setEditingClip({ ...clip })}>
                     <Pencil className="size-3.5" />
                     Edit
                   </Button>
+                  <a
+                    href={`/api/media/clips/${clip.id}?download=1`}
+                    download
+                    className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
+                  >
+                    <Download className="size-3.5" />
+                    MP4
+                  </a>
                   <Button
                     size="sm"
-                    disabled={(uploadMode === "schedule" && !scheduleAt) || isUploading}
+                    variant="outline"
+                    onClick={() => void copyText(clip.title, "Title")}
+                  >
+                    <Copy className="size-3.5" />
+                    Title
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyText(formatStudioDescription(clip.description, clip.hashtags), "Description")}
+                  >
+                    <Copy className="size-3.5" />
+                    Description
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={isUploading}
+                    onClick={() => {
+                      setManualYoutubeUrl("")
+                      setManualClip(clip)
+                    }}
+                  >
+                    <Check className="size-3.5" />
+                    Mark uploaded
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={
+                      isUploading ||
+                      (uploadMode === "schedule" && !scheduleAt) ||
+                      (uploadMode === "now" && uploadsLeftToday === 0)
+                    }
+                    title={
+                      uploadMode === "now" && uploadsLeftToday === 0
+                        ? "Daily YouTube API quota reached. Download MP4 to upload free in YouTube Studio, or schedule for tomorrow."
+                        : undefined
+                    }
                     onClick={() => askUpload(clip.id)}
                   >
                     {isUploading ? (
@@ -340,6 +439,8 @@ export function PublishingPage() {
                       </>
                     ) : uploadMode === "schedule" ? (
                       "Schedule upload"
+                    ) : uploadsLeftToday === 0 ? (
+                      "API quota full"
                     ) : (
                       "Upload now"
                     )}
@@ -361,6 +462,7 @@ export function PublishingPage() {
               <div>
                 <p className="font-medium">{upload.title}</p>
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  {upload.platform === "youtube_studio" ? "YouTube Studio · " : ""}
                   {upload.privacy}
                   {upload.youtubeVideoId ? ` · ${upload.youtubeVideoId}` : ""}
                   {upload.error ? ` · ${upload.error}` : ""}
@@ -414,6 +516,36 @@ export function PublishingPage() {
             <Button variant="outline" disabled={savingEdit} onClick={() => setEditingClip(null)}>Cancel</Button>
             <Button disabled={savingEdit} onClick={() => void saveClipMetadata()}>
               {savingEdit ? "Saving…" : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={manualClip !== null} onOpenChange={(open) => !open && setManualClip(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Mark uploaded via YouTube Studio</DialogTitle>
+            <DialogDescription>
+              Uploading in YouTube Studio uses 0 API quota. Record it here so this clip moves out of your upload queue.
+            </DialogDescription>
+          </DialogHeader>
+          {manualClip ? (
+            <div className="space-y-3">
+              <p className="text-sm font-medium">{manualClip.title}</p>
+              <div className="space-y-1.5">
+                <Label htmlFor="manual-youtube-url">YouTube Short URL or video ID (optional)</Label>
+                <Input
+                  id="manual-youtube-url"
+                  placeholder="https://youtube.com/shorts/... or leave blank"
+                  value={manualYoutubeUrl}
+                  onChange={(event) => setManualYoutubeUrl(event.target.value)}
+                />
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="outline" disabled={savingManual} onClick={() => setManualClip(null)}>Cancel</Button>
+            <Button disabled={savingManual} onClick={() => void markManualUpload()}>
+              {savingManual ? "Saving…" : "Confirm uploaded"}
             </Button>
           </DialogFooter>
         </DialogContent>

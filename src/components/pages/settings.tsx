@@ -21,9 +21,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 
 type Settings = Record<string, string | number | boolean | null>
+type AiInfo = { provider: "claude" | "nvidia" | "ollama"; model: string; configured: boolean }
 
 export function SettingsPage() {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [aiInfo, setAiInfo] = useState<AiInfo | null>(null)
   const [models, setModels] = useState<string[]>([])
   const [modelNote, setModelNote] = useState("")
   const [secret, setSecret] = useState("")
@@ -33,16 +35,22 @@ export function SettingsPage() {
 
   async function load() {
     try {
-      const body = await api<{ settings: Settings; isAdmin?: boolean }>("/api/settings")
+      const body = await api<{ settings: Settings; isAdmin?: boolean; ai?: AiInfo }>("/api/settings")
       setSettings(body.settings)
+      setAiInfo(body.ai ?? null)
       setIsAdmin(Boolean(body.isAdmin))
       if (!body.isAdmin) {
         setError("")
         return
       }
-      const listed = await api<{ models: string[]; error?: string }>("/api/ollama/models")
-      setModels(listed.models)
-      setModelNote(listed.error || "")
+      if (!body.ai || body.ai.provider === "ollama") {
+        const listed = await api<{ models: string[]; error?: string }>("/api/ollama/models")
+        setModels(listed.models)
+        setModelNote(listed.error || "")
+      } else {
+        setModels([])
+        setModelNote("")
+      }
       setError("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load settings")
@@ -108,21 +116,36 @@ export function SettingsPage() {
       <Card>
         <CardHeader className="border-b border-border pb-3">
           <CardTitle>Models</CardTitle>
-          <CardDescription>{modelNote || "Ollama models reported by the local daemon."}</CardDescription>
+          <CardDescription>
+            {aiInfo?.provider === "nvidia"
+              ? `Using NVIDIA NIM (${aiInfo.model}) on the server — local Ollama is not needed.`
+              : aiInfo?.provider === "claude"
+                ? `Using Claude (${aiInfo.model}) on the server — local Ollama is not needed.`
+                : modelNote || "Ollama models reported by the local daemon."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1.5 text-[13px] font-medium text-muted-foreground">
-            Ollama model
-            <Select value={String(settings.ollamaModel)} onValueChange={(value) => set("ollamaModel", value || "")}>
-              <SelectTrigger className="w-full text-foreground"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {[String(settings.ollamaModel), ...models.filter((model) => model !== settings.ollamaModel)].map((model) => (
-                  <SelectItem key={model} value={model}>{model}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          <Field label="Ollama URL" value={String(settings.ollamaBaseUrl)} onChange={(value) => set("ollamaBaseUrl", value)} />
+          {!aiInfo || aiInfo.provider === "ollama" ? (
+            <>
+              <label className="space-y-1.5 text-[13px] font-medium text-muted-foreground">
+                Ollama model
+                <Select value={String(settings.ollamaModel)} onValueChange={(value) => set("ollamaModel", value || "")}>
+                  <SelectTrigger className="w-full text-foreground"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {[String(settings.ollamaModel), ...models.filter((model) => model !== settings.ollamaModel)].map((model) => (
+                      <SelectItem key={model} value={model}>{model}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+              <Field label="Ollama URL" value={String(settings.ollamaBaseUrl)} onChange={(value) => set("ollamaBaseUrl", value)} />
+            </>
+          ) : (
+            <div className="sm:col-span-2 border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
+              Server AI: <span className="font-mono text-foreground">{aiInfo.provider} · {aiInfo.model}</span>{" "}
+              {aiInfo.configured ? "(API key set)" : "(missing API key in server env)"}
+            </div>
+          )}
           <Field label="Whisper binary" value={String(settings.whisperBinaryPath)} onChange={(value) => set("whisperBinaryPath", value)} />
           <Field label="Whisper model file" value={String(settings.whisperModelPath)} onChange={(value) => set("whisperModelPath", value)} />
           <Field label="Whisper threads" type="number" value={String(settings.whisperThreads)} onChange={(value) => set("whisperThreads", Number(value))} />
@@ -193,6 +216,15 @@ export function SettingsPage() {
             Client secret {settings.googleClientSecretSet ? "(already stored)" : ""}
             <Input type="password" value={secret} placeholder={settings.googleClientSecretSet ? "Leave blank to keep" : "Paste secret"} onChange={(event) => setSecret(event.target.value)} autoComplete="off" />
           </label>
+          <Field
+            label="Daily YouTube API quota (units)"
+            type="number"
+            value={String(settings.quotaLimit ?? 10000)}
+            onChange={(value) => set("quotaLimit", Number(value))}
+          />
+          <p className="self-end text-xs text-muted-foreground">
+            Google&apos;s free default is 10,000 (~6 API uploads/day). Only raise this after Google approves a free quota extension; otherwise upload extra clips free in YouTube Studio from Publishing.
+          </p>
         </CardContent>
       </Card>
       ) : null}

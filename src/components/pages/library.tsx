@@ -1,10 +1,11 @@
 "use client"
 
-import { ExternalLink, Loader2 } from "lucide-react"
+import { Copy, Download, ExternalLink, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api, formatClock } from "@/components/format"
+import { formatStudioDescription } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -436,6 +437,35 @@ export function LibraryPage() {
                       </Button>
                     </>
                   )}
+                  {clip.outputKey ? (
+                    <>
+                      <a
+                        href={`/api/media/clips/${clip.id}?download=1`}
+                        download
+                        className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
+                      >
+                        <Download className="size-3" />
+                        Download MP4
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const desc = formatStudioDescription(clip.description, clip.hashtags)
+                          const full = desc ? `${clip.title}\n\n${desc}` : clip.title
+                          try {
+                            await navigator.clipboard.writeText(full)
+                            toast.success("Title and description copied")
+                          } catch {
+                            toast.error("Could not copy clip details")
+                          }
+                        }}
+                      >
+                        <Copy className="size-3" />
+                        Copy details
+                      </Button>
+                    </>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="destructive"

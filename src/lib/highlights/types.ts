@@ -44,12 +44,12 @@ export type HighlightDraft = {
   confidence: number
   scores: ScoreBreakdown
   reason: string
-  engine: "ollama" | "claude" | "heuristic"
+  engine: "ollama" | "claude" | "nvidia" | "heuristic"
 }
 
 export type JsonModel = {
   /** Recorded on each clip so the library shows which engine picked it. Defaults to "ollama". */
-  engine?: "ollama" | "claude"
+  engine?: "ollama" | "claude" | "nvidia"
   complete(prompt: string): Promise<string>
 }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const create = vi.fn()
 
@@ -9,6 +9,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 }))
 
 import { claudeModel, DEFAULT_CLAUDE_MODEL } from "../src/lib/ai/claude"
+import { DEFAULT_NVIDIA_MODEL, nvidiaModel, nvidiaStructured } from "../src/lib/ai/nvidia"
 import { aiModelName, aiProvider, resolveRankingModel } from "../src/lib/ai/provider"
 import { gate, isPublicPath } from "../src/lib/auth/gate"
 
@@ -41,6 +42,109 @@ describe("AI provider switch", () => {
 
   it("falls back to null (heuristic ranking) when Ollama is unreachable", async () => {
     expect(await resolveRankingModel(settings, env({}))).toBeNull()
+  })
+
+  it("uses NVIDIA NIM with Kimi K3.1 Pro and requires NVIDIA_API_KEY", async () => {
+    expect(aiProvider(env({ AI_PROVIDER: "nvidia" }))).toBe("nvidia")
+    expect(aiProvider(env({ NVIDIA_API_KEY: "nvapi-test" }))).toBe("nvidia")
+    expect(aiModelName(env({ AI_PROVIDER: "nvidia" }))).toBe(DEFAULT_NVIDIA_MODEL)
+
+    const model = await resolveRankingModel(settings, env({ AI_PROVIDER: "nvidia", NVIDIA_API_KEY: "nvapi-test" }))
+    expect(model?.engine).toBe("nvidia")
+
+    await expect(resolveRankingModel(settings, env({ AI_PROVIDER: "nvidia" }))).rejects.toThrow(/NVIDIA_API_KEY/)
+  })
+})
+
+describe("NVIDIA client", () => {
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal("fetch", fetchMock)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("calls NVIDIA chat completions with json_object and strips reasoning/fences", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: '<think>reasoning</think>\n```json\n{"clips":[]}\n```' },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+    const text = await nvidiaModel({ apiKey: "nvapi-test" }).complete("pick moments")
+    expect(text).toBe('{"clips":[]}')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe("https://integrate.api.nvidia.com/v1/chat/completions")
+    const body = JSON.parse(String(init.body))
+    expect(body.model).toBe("moonshotai/kimi-k3_1-pro")
+    expect(body.response_format).toEqual({ type: "json_object" })
+    expect(init.headers.authorization).toBe("Bearer nvapi-test")
+  })
+
+  it("retries on 429 rate limit and fails clearly on length truncation", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: "rate limit" } }), {
+          status: 429,
+          headers: { "retry-after": "0.01" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: '{"clips":[{"start":1,"end":20}]}' } }],
+          }),
+          { status: 200 },
+        ),
+      )
+
+    const text = await nvidiaModel({ apiKey: "nvapi-test" }).complete("pick")
+    expect(text).toBe('{"clips":[{"start":1,"end":20}]}')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { content: '{"clips":[' } }] }), {
+        status: 200,
+      }),
+    )
+    await expect(nvidiaModel({ apiKey: "nvapi-test" }).complete("pick")).rejects.toThrow(/cut off/)
+  })
+
+  it("sends multimodal image_url blocks for style analysis", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: '{"summary":"Bold captions"}' } }],
+        }),
+        { status: 200 },
+      ),
+    )
+
+    const result = await nvidiaStructured({
+      system: "sys",
+      content: [
+        { type: "text", text: "frame 1" },
+        { type: "image_url", image_url: { url: "data:image/jpeg;base64,abc" } },
+      ],
+      schema: { type: "object", required: ["summary"] },
+      env: env({ NVIDIA_API_KEY: "nvapi-test" }),
+    })
+
+    expect(result).toEqual({ summary: "Bold captions" })
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body))
+    expect(body.messages[1].content[1]).toEqual({ type: "image_url", image_url: { url: "data:image/jpeg;base64,abc" } })
+    expect(body.messages[1].content[2].text).toContain("Return ONLY valid JSON")
   })
 })
 

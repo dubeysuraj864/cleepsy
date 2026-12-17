@@ -4,6 +4,8 @@ import path from "node:path"
 import type { Job, PrismaClient } from "@prisma/client"
 
 import { claudeConfigured, claudeStructured, type ClaudeContent } from "../ai/claude"
+import { nvidiaConfigured, nvidiaStructured, type NvidiaContentPart } from "../ai/nvidia"
+import { aiModelName, aiProvider } from "../ai/provider"
 import { buildAudioExtractArgs } from "../ffmpeg/commands"
 import { runChecked } from "../ffmpeg/exec"
 import { probeFile } from "../ffmpeg/probe"
@@ -45,9 +47,27 @@ async function normalizeImage(input: string, output: string) {
   return output
 }
 
-async function jpegBlock(file: string): Promise<ClaudeContent> {
-  const data = (await readFile(file)).toString("base64")
-  return { type: "image", source: { type: "base64", media_type: "image/jpeg", data } }
+type VisionPart = { kind: "text"; text: string } | { kind: "image"; base64: string }
+
+async function jpegPart(file: string): Promise<VisionPart> {
+  const base64 = (await readFile(file)).toString("base64")
+  return { kind: "image", base64 }
+}
+
+function toClaudeContent(parts: VisionPart[]): ClaudeContent[] {
+  return parts.map((part) =>
+    part.kind === "text"
+      ? { type: "text", text: part.text }
+      : { type: "image", source: { type: "base64", media_type: "image/jpeg", data: part.base64 } },
+  )
+}
+
+function toNvidiaContent(parts: VisionPart[]): NvidiaContentPart[] {
+  return parts.map((part) =>
+    part.kind === "text"
+      ? { type: "text", text: part.text }
+      : { type: "image_url", image_url: { url: `data:image/jpeg;base64,${part.base64}` } },
+  )
 }
 
 const colorField = { type: "string", description: "Hex colour like #FFFFFF" }
@@ -179,11 +199,14 @@ export async function runAnalyzeStyle(db: PrismaClient, job: Job) {
     if (facts.length && vertical < facts.length) notes.push(`${facts.length - vertical} sample(s) aren't vertical; Shorts are 9:16.`)
 
     let learned: Record<string, unknown> = {}
-    if (claudeConfigured()) {
-      await updateJobProgress(db, job.id, 70, "Studying the look with Claude")
-      const content: ClaudeContent[] = [
+    const provider = aiProvider()
+    const useNvidia = provider === "nvidia" && nvidiaConfigured()
+    const useClaude = !useNvidia && claudeConfigured()
+    if (useNvidia || useClaude) {
+      await updateJobProgress(db, job.id, 70, useNvidia ? `Studying the look with ${aiModelName()}` : "Studying the look with Claude")
+      const parts: VisionPart[] = [
         {
-          type: "text",
+          kind: "text",
           text: [
             `Style name: ${style.name}`,
             facts.length
@@ -196,10 +219,10 @@ export async function runAnalyzeStyle(db: PrismaClient, job: Job) {
         },
       ]
       for (const fact of facts) {
-        if (fact.transcript) content.push({ type: "text", text: `Speech in sample ${fact.index}: ${fact.transcript}` })
+        if (fact.transcript) parts.push({ kind: "text", text: `Speech in sample ${fact.index}: ${fact.transcript}` })
         for (const frame of fact.frames) {
-          content.push({ type: "text", text: `Sample ${fact.index}, frame at ${frame.atSec.toFixed(1)}s:` })
-          content.push(await jpegBlock(frame.path))
+          parts.push({ kind: "text", text: `Sample ${fact.index}, frame at ${frame.atSec.toFixed(1)}s:` })
+          parts.push(await jpegPart(frame.path))
         }
       }
       for (const [index, reference] of references.entries()) {
@@ -208,21 +231,26 @@ export async function runAnalyzeStyle(db: PrismaClient, job: Job) {
         scratch.push(out)
         try {
           await normalizeImage(file, out)
-          content.push({ type: "text", text: `Reference image ${index + 1} (${reference.filename}):` })
-          content.push(await jpegBlock(out))
+          parts.push({ kind: "text", text: `Reference image ${index + 1} (${reference.filename}):` })
+          parts.push(await jpegPart(out))
         } catch {
           notes.push(`Couldn't read ${reference.filename}.`)
         }
       }
-      content.push({
-        type: "text",
+      parts.push({
+        kind: "text",
         text: "Describe this style so new Shorts cut from long gameplay or stream footage match it. If captions aren't visible, set captions.enabled to false. If you can't tell a value, use a sensible choice for this look.",
       })
-      learned = (await claudeStructured({ system: SYSTEM, content, schema: ANALYSIS_SCHEMA as unknown as Record<string, unknown> })) as Record<string, unknown>
-      notes.push("Caption look, layout and moment brief were read from your samples by Claude. Adjust anything below.")
+      const schema = ANALYSIS_SCHEMA as unknown as Record<string, unknown>
+      learned = (useNvidia
+        ? await nvidiaStructured({ system: SYSTEM, content: toNvidiaContent(parts), schema })
+        : await claudeStructured({ system: SYSTEM, content: toClaudeContent(parts), schema })) as Record<string, unknown>
+      notes.push(
+        `Caption look, layout and moment brief were read from your samples by ${useNvidia ? aiModelName() : "Claude"}. Adjust anything below.`,
+      )
     } else {
       notes.push(
-        "Only length and pace were measured. To read the caption look and write a moment brief from your samples, set ANTHROPIC_API_KEY on the server and analyze again. Until then, set the look by hand below.",
+        "Only length and pace were measured. To read the caption look and write a moment brief from your samples, set NVIDIA_API_KEY (AI_PROVIDER=nvidia) or ANTHROPIC_API_KEY on the server and analyze again. Until then, set the look by hand below.",
       )
     }
 
