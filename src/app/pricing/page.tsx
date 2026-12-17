@@ -21,8 +21,8 @@ const plans: { name: string; price: string; cadence: string; blurb: string; cta:
     cta: "Make your first reel",
     href: "/create",
     features: [
-      { text: `${PRICING.freeReels} vertical reel, on us` },
-      { text: `From up to ${PRICING.freeSourceMinutes} minutes of source video` },
+      { text: `${PRICING.freeVideos} free video (${PRICING.freeReels} vertical reel, on us)` },
+      { text: `Up to ${PRICING.freeSourceMinutes} minutes of source video` },
       { text: "Paste a link to your own YouTube video, or upload a file" },
       { text: "AI picks the moments and explains why" },
       { text: "1080×1920 with burned-in captions" },

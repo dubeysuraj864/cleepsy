@@ -4,7 +4,8 @@ import { Copy, Download, ExternalLink, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import { api, formatClock } from "@/components/format"
+import { ApiError, api, formatClock } from "@/components/format"
+import { UpgradePanel } from "@/components/upgrade-panel"
 import { formatStudioDescription } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -88,6 +89,7 @@ export function LibraryPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [queuedUploadIds, setQueuedUploadIds] = useState<Record<string, boolean>>({})
   const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
   const dirtyIdsRef = useRef<Set<string>>(new Set())
 
   async function load() {
@@ -393,6 +395,9 @@ export function LibraryPage() {
                             toast.success("Render queued")
                             await load()
                           } catch (reason) {
+                            if (reason instanceof ApiError && reason.status === 402) {
+                              setUpgradeOpen(true)
+                            }
                             toast.error(reason instanceof Error ? reason.message : "Regenerate failed")
                           } finally {
                             setBusyId(null)
@@ -492,6 +497,18 @@ export function LibraryPage() {
           )
         })}
       </div>
+      <Dialog open={upgradeOpen} onOpenChange={setUpgradeOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <UpgradePanel
+            title="Free reel limit reached"
+            description="Your free plan includes 1 rendered reel. Upgrade to Pro or apply a hack code for unlimited reels."
+            onUnlocked={async () => {
+              setUpgradeOpen(false)
+              await load()
+            }}
+          />
+        </DialogContent>
+      </Dialog>
       <Dialog open={confirmUploadClipId !== null} onOpenChange={(open) => !open && setConfirmUploadClipId(null)}>
         <DialogContent>
           <DialogHeader>

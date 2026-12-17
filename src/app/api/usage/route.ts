@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
       },
       /** What the Free plan would leave, so the limits can be seen while billing is off. */
       freePlan: {
+        videos: { used: videos, limit: PRICING.freeVideos, remaining: Math.max(0, PRICING.freeVideos - videos) },
         sourceMinutes: { used: minutesUsed, limit: PRICING.freeSourceMinutes, remaining: Math.max(0, PRICING.freeSourceMinutes - minutesUsed) },
         reels: { used: allReels, limit: PRICING.freeReels, remaining: Math.max(0, PRICING.freeReels - allReels) },
       },

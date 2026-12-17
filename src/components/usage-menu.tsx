@@ -9,12 +9,13 @@ type Meter = { used: number; limit: number | null; remaining: number | null }
 type Usage = {
   plan: "free" | "pro" | "unlimited"
   billingEnabled: boolean
-  subscription: { periodEnd: string | null }
+  subscription: { status?: string; periodEnd: string | null }
+  videos?: Meter
   sourceMinutes: Meter
   reels: Meter
   disk: { freeBytes: number | null; warn: boolean; blocked: boolean }
   youtube: { connected: boolean; unitsUsed: number; unitsLimit: number; uploadsLeft: number; uploadsLimit: number }
-  freePlan: { sourceMinutes: Meter; reels: Meter }
+  freePlan: { videos?: Meter; sourceMinutes: Meter; reels: Meter }
   totals: {
     videos: number
     sourceMinutes: number
@@ -26,7 +27,7 @@ type Usage = {
   }
 }
 
-const PLAN_LABEL: Record<Usage["plan"], string> = { free: "Free", pro: "Pro", unlimited: "Local" }
+const PLAN_LABEL: Record<Usage["plan"], string> = { free: "Free", pro: "Pro", unlimited: "Unlimited" }
 
 function gb(bytes: number | null) {
   if (bytes === null) return "Worker offline"
@@ -155,6 +156,9 @@ export function UsageMenu() {
           ) : (
             <>
               <div className="mt-3 space-y-3">
+                {usage.videos ? (
+                  <MeterRow label="Videos" unit="" meter={usage.videos} />
+                ) : null}
                 <MeterRow
                   label={usage.plan === "pro" ? "Minutes this period" : "Source minutes"}
                   unit="min"
@@ -184,9 +188,11 @@ export function UsageMenu() {
               ) : null}
               {usage.plan === "unlimited" ? (
                 <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
-                  {usage.billingEnabled
-                    ? "Admin account: source minutes and reels are unlimited."
-                    : "Billing is off locally, so source minutes and reels are unlimited."}{" "}
+                  {usage.subscription?.status === "unlimited"
+                    ? "Unlimited access unlocked."
+                    : usage.billingEnabled
+                      ? "Admin account: source minutes and reels are unlimited."
+                      : "Billing is off locally, so source minutes and reels are unlimited."}{" "}
                   YouTube allows {usage.youtube.uploadsLimit} uploads a day ({usage.youtube.unitsLimit.toLocaleString()} quota units).
                 </p>
               ) : usage.plan === "pro" && usage.subscription.periodEnd ? (
@@ -202,13 +208,13 @@ export function UsageMenu() {
                 <Stat label="Published" value={usage.totals.published} />
                 <Stat label="In progress" value={usage.totals.activeJobs + usage.totals.scheduled} />
               </div>
-              {usage.billingEnabled ? (
+              {usage.plan === "free" || usage.billingEnabled ? (
                 <Link
                   href="/billing"
                   onClick={() => setOpen(false)}
                   className="mt-3 flex h-8 items-center justify-center border border-border font-mono text-[10.5px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/40"
                 >
-                  {usage.plan === "free" ? "Upgrade to Pro" : "Manage billing"}
+                  {usage.plan === "free" ? "Upgrade / Hack code" : "Manage billing"}
                 </Link>
               ) : null}
             </>

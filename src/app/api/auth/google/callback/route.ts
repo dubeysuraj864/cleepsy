@@ -3,7 +3,6 @@ import type { NextRequest } from "next/server"
 import { withApi } from "@/lib/api"
 import { appUrl, googleProfileFromCode, readSignInState, SIGNIN_STATE_COOKIE } from "@/lib/auth/google-signin"
 import { isHttps } from "@/lib/auth/gate"
-import { hasValidInvite, INVITE_COOKIE } from "@/lib/auth/invite"
 import { sessionCookie, signSession } from "@/lib/auth/session"
 import { upsertSignedInUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
@@ -25,7 +24,6 @@ function toLogin(error: string) {
 
 export async function GET(request: NextRequest) {
   return withApi(request, async () => {
-    if (!hasValidInvite(request.cookies.get(INVITE_COOKIE)?.value)) return toLogin("invite-required")
     const secret = process.env.SESSION_SECRET || ""
     const params = request.nextUrl.searchParams
     if (params.get("error")) return toLogin("google-cancelled")

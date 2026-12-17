@@ -1,14 +1,15 @@
 import type { PrismaClient, User } from "@prisma/client"
 
+import { verifyInviteCode } from "../auth/invite"
 import { HttpError, PermanentError } from "../http"
 import { PRICING } from "../site"
 
 /**
  * Plans and the usage ledger.
  *
- * - free: PRICING.freeReels rendered reel(s) and PRICING.freeSourceMinutes source minutes, lifetime.
- * - pro: PRICING.proSourceMinutes source minutes per Stripe billing period, unlimited reels.
- * - unlimited: admins, and everyone when billing is off (no STRIPE_SECRET_KEY, e.g. the local studio).
+ * - free: PRICING.freeVideos video, PRICING.freeReels rendered reel(s), and PRICING.freeSourceMinutes source minutes, lifetime.
+ * - pro: PRICING.proSourceMinutes source minutes per Stripe billing period, unlimited videos and reels.
+ * - unlimited: admins, users unlocked with a hack code, and local development when billing/enforcement is off.
  *
  * Source minutes are charged once per video when the worker has measured it
  * (rounded up to whole minutes); a reel is charged when its first render starts.
@@ -17,12 +18,28 @@ import { PRICING } from "../site"
 export type Plan = "free" | "pro" | "unlimited"
 export type PlanUser = Pick<User, "id" | "role" | "subscriptionStatus" | "currentPeriodStart" | "currentPeriodEnd">
 
+export const DEFAULT_HACK_CODE = "SRJDBY"
+export const HACK_UNLIMITED_STATUS = "unlimited"
+
+export function configuredHackCode(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.HACK_CODE || DEFAULT_HACK_CODE).trim().toUpperCase()
+}
+
+export function verifyHackCode(given: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  return verifyInviteCode(given, configuredHackCode(env))
+}
+
 export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env.STRIPE_SECRET_KEY?.trim())
 }
 
+export function planEnforcementEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return billingEnabled(env) || env.NODE_ENV === "production" || env.ENFORCE_FREE_LIMIT?.trim().toLowerCase() === "true"
+}
+
 export function effectivePlan(user: PlanUser, now = new Date(), env: NodeJS.ProcessEnv = process.env): Plan {
-  if (!billingEnabled(env) || user.role === "admin") return "unlimited"
+  if (user.role === "admin" || user.subscriptionStatus === HACK_UNLIMITED_STATUS) return "unlimited"
+  if (!planEnforcementEnabled(env)) return "unlimited"
   if (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing") return "pro"
   // A failed renewal keeps Pro until the period that was paid for runs out.
   if (user.subscriptionStatus === "past_due" && user.currentPeriodEnd && user.currentPeriodEnd > now) return "pro"
@@ -46,10 +63,24 @@ export async function usageSummary(db: PrismaClient, userId: string, now = new D
     plan === "pro"
       ? { userId, kind: "source_minutes", plan: "pro", createdAt: { gte: user.currentPeriodStart ?? new Date(0) } }
       : { userId, kind: "source_minutes", plan }
-  const [minutes, reels] = await Promise.all([
+  const [minutes, reels, chargedFreeSources, inFlightSources, totalVideos] = await Promise.all([
     db.usageEvent.aggregate({ where: minutesWhere, _sum: { amount: true } }),
     db.usageEvent.count({ where: { userId, kind: "reel", plan } }),
+    plan === "free"
+      ? db.usageEvent.findMany({ where: { userId, kind: "source_minutes", plan: "free" }, select: { sourceVideoId: true } })
+      : Promise.resolve([]),
+    plan === "free"
+      ? db.sourceVideo.findMany({
+          where: { userId, status: { in: ["uploading", "imported", "downloading", "processing"] } },
+          select: { id: true },
+        })
+      : Promise.resolve([]),
+    plan === "free" ? Promise.resolve(0) : db.sourceVideo.count({ where: { userId, status: { not: "failed" } } }),
   ])
+  const chargedIds = new Set(chargedFreeSources.map((row) => row.sourceVideoId).filter(Boolean))
+  const unbilledInFlight = inFlightSources.filter((row) => !chargedIds.has(row.id)).length
+  const videosUsed = plan === "free" ? chargedIds.size + unbilledInFlight : totalVideos
+  const videoLimit = plan === "free" ? PRICING.freeVideos : null
   const minutesUsed = minutes._sum.amount ?? 0
   const minuteLimit = plan === "pro" ? PRICING.proSourceMinutes : plan === "free" ? PRICING.freeSourceMinutes : null
   const reelLimit = plan === "free" ? PRICING.freeReels : null
@@ -60,6 +91,11 @@ export async function usageSummary(db: PrismaClient, userId: string, now = new D
       status: user.subscriptionStatus,
       periodStart: plan === "pro" ? user.currentPeriodStart : null,
       periodEnd: plan === "pro" ? user.currentPeriodEnd : null,
+    },
+    videos: {
+      used: videosUsed,
+      limit: videoLimit,
+      remaining: videoLimit === null ? null : Math.max(0, videoLimit - videosUsed),
     },
     sourceMinutes: {
       used: minutesUsed,
@@ -79,12 +115,19 @@ export type UsageSummary = Awaited<ReturnType<typeof usageSummary>>
 function outOfMinutes(summary: UsageSummary) {
   return summary.plan === "pro"
     ? `You've used all ${summary.sourceMinutes.limit} minutes for this billing period. They reset on your renewal date.`
-    : `The free plan includes ${summary.sourceMinutes.limit} minutes of source video, and they're used up. Upgrade to Pro for ${PRICING.proSourceMinutes} minutes a month.`
+    : `The free plan includes ${summary.sourceMinutes.limit} minutes of source video, and they're used up. Upgrade to Pro for ${PRICING.proSourceMinutes} minutes a month, or apply a hack code for unlimited access.`
 }
 
-/** Route check before queueing a new source: 402 when no minutes are left. */
+function outOfVideos() {
+  return `You've used your ${PRICING.freeVideos} free video. Upgrade to Pro or apply a hack code for unlimited access.`
+}
+
+/** Route check before queueing a new source: 402 when free video limit or minutes are spent. */
 export async function assertCanStartSource(db: PrismaClient, userId: string) {
   const summary = await usageSummary(db, userId)
+  if (summary.videos.remaining !== null && summary.videos.remaining <= 0) {
+    throw new HttpError(402, outOfVideos())
+  }
   if (summary.sourceMinutes.remaining !== null && summary.sourceMinutes.remaining <= 0) {
     throw new HttpError(402, outOfMinutes(summary))
   }
@@ -130,7 +173,7 @@ export async function canRenderReel(db: PrismaClient, userId: string, clipId: st
   if (summary.reels.remaining === null || summary.reels.remaining > 0) return { ok: true as const }
   return {
     ok: false as const,
-    message: `The free plan includes ${PRICING.freeReels} reel, and it's used. Upgrade to Pro for unlimited reels.`,
+    message: `The free plan includes ${PRICING.freeReels} reel, and it's used. Upgrade to Pro or apply a hack code for unlimited reels.`,
   }
 }
 
@@ -142,7 +185,7 @@ export async function reserveReel(db: PrismaClient, userId: string, clipId: stri
     if (existing) return existing
     const summary = await usageSummary(tx as unknown as PrismaClient, userId)
     if (summary.reels.remaining !== null && summary.reels.remaining <= 0) {
-      throw new PermanentError(`The free plan includes ${PRICING.freeReels} reel, and it's used. Upgrade to Pro for unlimited reels.`)
+      throw new PermanentError(`The free plan includes ${PRICING.freeReels} reel, and it's used. Upgrade to Pro or apply a hack code for unlimited reels.`)
     }
     return tx.usageEvent.create({ data: { userId, kind: "reel", amount: 1, plan: summary.plan, clipId } })
   }, TX_OPTIONS)
