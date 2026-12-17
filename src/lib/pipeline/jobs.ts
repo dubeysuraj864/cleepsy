@@ -42,9 +42,11 @@ import { enqueueJob, updateJobProgress } from "../queue/store"
 import { assertSourceFits, autoRenderCount, chargeSourceMinutes, reserveReel } from "../billing/plan"
 import { cachePath, clipKey, retentionHours, sourceKey, type BlobStore } from "../storage/blob"
 import { storageContext } from "../storage/context"
+import { uploadFileToUserDrive } from "../storage/drive"
 import { cleanTemp, diskStatus } from "../storage/disk"
 import { getSettings } from "../settings/store"
 import { resolveWhisperBinary, resolveWhisperModel, transcribeWav } from "../whisper/whisper"
+import { hasUserDrive } from "../youtube/google"
 import {
   assertPublicAllowed,
   clipIdempotencyKey,
@@ -195,19 +197,37 @@ export async function runImport(db: PrismaClient, job: Job) {
       throw new PermanentError(downloadFailureMessage(message))
     }
   }
-  await pruneCompletedBlobSources(db).catch(() => 0)
-  await updateJobProgress(db, job.id, 95, "Saving the source video")
-  await commitFile(store, key, output, storage.cache)
-  await db.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: key, status: "imported", error: "" } })
+  let savedKey = key
+  if (await hasUserDrive(db, video.userId)) {
+    try {
+      await updateJobProgress(db, job.id, 95, "Saving heavy video to your Google Drive")
+      const filename = `${(video.title || "source").replace(/[^\w.-]+/g, "_").slice(0, 60)}-${video.id}.mp4`
+      savedKey = await uploadFileToUserDrive(db, video.userId, output, filename)
+      await mkdir(storage.cache, { recursive: true })
+      await rename(output, cachePath(savedKey, storage.cache)).catch(() => rm(output, { force: true }))
+    } catch (error) {
+      log("warn", "user google drive upload failed, falling back to default storage", {
+        videoId: video.id,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      savedKey = key
+    }
+  }
+  if (savedKey === key) {
+    await pruneCompletedBlobSources(db).catch(() => 0)
+    await updateJobProgress(db, job.id, 95, "Saving the source video")
+    await commitFile(store, key, output, storage.cache)
+  }
+  await db.sourceVideo.update({ where: { id: video.id }, data: { sourceKey: savedKey, status: "imported", error: "" } })
   await enqueueJob(db, { type: "process_video", sourceVideoId: video.id, unique: true })
-  return { sourceKey: key }
+  return { sourceKey: savedKey }
 }
 
 export async function runProcess(db: PrismaClient, job: Job) {
   const video = await db.sourceVideo.findUnique({ where: { id: job.sourceVideoId || "" } })
   if (!video) throw new PermanentError("Source video is gone.")
   const settings = await getSettings(db, video.userId)
-  const { local: storage, store } = await storageContext(db)
+  const { local: storage, store } = await storageContext(db, video.userId)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to process this video.")
   await db.sourceVideo.update({ where: { id: video.id }, data: { status: "processing", error: "" } })
@@ -309,7 +329,7 @@ export async function rankAndStore(
   // retention removed it, a re-rank works from the transcript alone.
   let sourcePath = ""
   if (video.sourceKey) {
-    const { local, store } = await storageContext(db)
+    const { local, store } = await storageContext(db, video.userId)
     sourcePath = await store.fetchToFile(video.sourceKey, local.cache).catch(() => "")
   }
   const model = await resolveRankingModel(settings)
@@ -369,7 +389,7 @@ export async function runRender(db: PrismaClient, job: Job) {
   })
   if (!clip) throw new PermanentError("Clip is gone.")
   const settings = await getSettings(db, clip.userId)
-  const { local: storage, store } = await storageContext(db)
+  const { local: storage, store } = await storageContext(db, clip.userId)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to render this clip.")
   if (!clip.sourceVideo.sourceKey) {
@@ -454,6 +474,7 @@ export async function pruneCompletedBlobSources(db: PrismaClient) {
   const videos = await db.sourceVideo.findMany({
     where: {
       sourceKey: { not: "" },
+      NOT: { sourceKey: { startsWith: "gdrive:" } },
       status: { in: ["ready", "failed"] },
       clips: { none: { status: { in: ["candidate", "rendering", "failed"] } } },
       jobs: { none: { status: { in: ["pending", "running"] } } },
@@ -472,7 +493,7 @@ export async function pruneCompletedBlobSources(db: PrismaClient) {
 export async function deleteSource(db: PrismaClient, videoId: string) {
   const video = await db.sourceVideo.findUnique({ where: { id: videoId } })
   if (!video?.sourceKey) return false
-  const { local, store } = await storageContext(db)
+  const { local, store } = await storageContext(db, video.userId)
   await store.delete(video.sourceKey)
   if (store.kind !== "local") await rm(cachePath(video.sourceKey, local.cache), { force: true })
   await db.sourceVideo.update({ where: { id: videoId }, data: { sourceKey: "", sourceDeletedAt: new Date() } })

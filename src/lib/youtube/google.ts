@@ -15,10 +15,19 @@ export function redirectUri() {
 }
 
 const YOUTUBE = "youtube"
-const connectionKey = (userId: string) => ({ userId_platform: { userId, platform: YOUTUBE } })
+const GOOGLE_DRIVE = "google_drive"
+export type GooglePlatform = typeof YOUTUBE | typeof GOOGLE_DRIVE
+
+const connectionKey = (userId: string, platform: GooglePlatform = YOUTUBE) => ({
+  userId_platform: { userId, platform },
+})
 
 export function youtubeConnection(db: PrismaClient, userId: string) {
-  return db.platformConnection.findUnique({ where: connectionKey(userId) })
+  return db.platformConnection.findUnique({ where: connectionKey(userId, YOUTUBE) })
+}
+
+export function driveConnection(db: PrismaClient, userId: string) {
+  return db.platformConnection.findUnique({ where: connectionKey(userId, GOOGLE_DRIVE) })
 }
 
 export async function googleCredentials(db: PrismaClient) {
@@ -42,18 +51,19 @@ export async function saveTokens(
   db: PrismaClient,
   userId: string,
   tokens: { access_token?: string | null; refresh_token?: string | null; expiry_date?: number | null; scope?: string | null; token_type?: string | null },
+  platform: GooglePlatform = YOUTUBE,
 ) {
   const key = requireEncryptionKey()
-  const current = await youtubeConnection(db, userId)
+  const current = await db.platformConnection.findUnique({ where: connectionKey(userId, platform) })
   const access = tokens.access_token || (current ? decryptString(current.accessTokenEnc, key) : "")
   const refresh =
     tokens.refresh_token || (current?.refreshTokenEnc ? decryptString(current.refreshTokenEnc, key) : "")
   if (!access) throw new Error("Google did not return an access token.")
   await db.platformConnection.upsert({
-    where: connectionKey(userId),
+    where: connectionKey(userId, platform),
     create: {
       userId,
-      platform: YOUTUBE,
+      platform,
       accessTokenEnc: encryptString(access, key),
       refreshTokenEnc: refresh ? encryptString(refresh, key) : "",
       expiryEpochMs: String(tokens.expiry_date ?? 0),
@@ -70,10 +80,14 @@ export async function saveTokens(
   })
 }
 
-export async function authorizedClient(db: PrismaClient, userId: string) {
+export async function authorizedClient(
+  db: PrismaClient,
+  userId: string,
+  platform: GooglePlatform = YOUTUBE,
+) {
   const { clientId, clientSecret } = await googleCredentials(db)
-  const row = await youtubeConnection(db, userId)
-  if (!row) throw new Error("YouTube is not connected.")
+  const row = await db.platformConnection.findUnique({ where: connectionKey(userId, platform) })
+  if (!row) throw new Error(platform === GOOGLE_DRIVE ? "Google Drive is not connected." : "YouTube is not connected.")
   const key = requireEncryptionKey()
   const auth = oauthClient(clientId, clientSecret)
   auth.setCredentials({
@@ -84,11 +98,44 @@ export async function authorizedClient(db: PrismaClient, userId: string) {
     scope: row.scope,
   })
   auth.on("tokens", (tokens) => {
-    void saveTokens(db, userId, tokens).catch(() => {
+    void saveTokens(db, userId, tokens, platform).catch(() => {
       /* refreshed tokens are persisted on the next successful call path */
     })
   })
   return auth
+}
+
+/** Resolves an OAuth client with Drive `drive.file` scope (dedicated Drive link or YouTube link with Drive scope). */
+export async function resolveDriveConnection(db: PrismaClient, userId: string) {
+  const dedicated = await driveConnection(db, userId)
+  if (dedicated) return { platform: GOOGLE_DRIVE as GooglePlatform, row: dedicated }
+  const yt = await youtubeConnection(db, userId)
+  if (yt && yt.scope.includes("drive.file")) return { platform: YOUTUBE as GooglePlatform, row: yt }
+  return null
+}
+
+export async function hasUserDrive(db: PrismaClient, userId: string): Promise<boolean> {
+  return Boolean(await resolveDriveConnection(db, userId))
+}
+
+export async function authorizedDriveClient(db: PrismaClient, userId: string) {
+  const found = await resolveDriveConnection(db, userId)
+  if (!found) throw new Error("Google Drive is not connected.")
+  return authorizedClient(db, userId, found.platform)
+}
+
+export async function driveUserAccount(db: PrismaClient, userId: string): Promise<string> {
+  const auth = await authorizedDriveClient(db, userId)
+  const drive = google.drive({ version: "v3", auth })
+  const about = await drive.about.get({ fields: "user(emailAddress,displayName)" })
+  return about.data.user?.emailAddress || about.data.user?.displayName || "Google Drive"
+}
+
+export async function setDriveAccount(db: PrismaClient, userId: string, accountName: string) {
+  await db.platformConnection.update({
+    where: connectionKey(userId, GOOGLE_DRIVE),
+    data: { accountName },
+  })
 }
 
 export async function youtubeApi(db: PrismaClient, userId: string): Promise<YoutubeClient> {
@@ -148,8 +195,12 @@ export async function setYoutubeChannel(db: PrismaClient, userId: string, channe
   })
 }
 
-export async function revokeLocalConnection(db: PrismaClient, userId: string) {
-  const row = await youtubeConnection(db, userId)
+export async function revokeLocalConnection(
+  db: PrismaClient,
+  userId: string,
+  platform: GooglePlatform = YOUTUBE,
+) {
+  const row = await db.platformConnection.findUnique({ where: connectionKey(userId, platform) })
   if (row) {
     try {
       const key = requireEncryptionKey()
@@ -165,5 +216,5 @@ export async function revokeLocalConnection(db: PrismaClient, userId: string) {
       /* local disconnect still proceeds */
     }
   }
-  await db.platformConnection.deleteMany({ where: { userId, platform: YOUTUBE } })
+  await db.platformConnection.deleteMany({ where: { userId, platform } })
 }

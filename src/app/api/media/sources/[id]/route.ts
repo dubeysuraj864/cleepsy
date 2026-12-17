@@ -11,7 +11,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     const { id } = await context.params
     const video = await prisma.sourceVideo.findFirst({ where: { id, userId: user.id } })
     if (!video?.sourceKey) throw new HttpError(404, "The source file is no longer stored.")
-    const { store } = await storageContext(prisma)
+    const { store } = await storageContext(prisma, user.id)
     return serveObject(request, store, video.sourceKey)
   })
 }

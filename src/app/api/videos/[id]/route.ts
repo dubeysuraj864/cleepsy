@@ -21,7 +21,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     const { id } = await context.params
     const video = await prisma.sourceVideo.findFirst({ where: { id, userId: user.id }, include: { clips: true } })
     if (!video) throw new HttpError(404, "Video not found.")
-    const { store } = await storageContext(prisma)
+    const { store } = await storageContext(prisma, user.id)
     if (video.sourceKey) await store.delete(video.sourceKey).catch(() => undefined)
     for (const clip of video.clips) {
       if (clip.outputKey) await store.delete(clip.outputKey).catch(() => undefined)

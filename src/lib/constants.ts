@@ -14,9 +14,13 @@ export const DEFAULT_QUOTA_LIMIT = 10_000
 
 export const HARD_MIN_FREE_BYTES = 2 * 1024 ** 3
 
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+export const DRIVE_SCOPES = [DRIVE_SCOPE]
+
 export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
+  DRIVE_SCOPE,
 ]
 
 export const MARKER_PREFIX = "cleepsy:"
