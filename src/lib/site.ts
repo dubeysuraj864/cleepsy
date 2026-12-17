@@ -14,6 +14,7 @@ export const LEGAL_UPDATED = "December 13, 2026"
 export const PRICING = {
   proMonthlyUsd: 20,
   proSourceMinutes: 300,
+  freeVideos: 1,
   freeReels: 1,
   /** Lifetime source minutes on Free, so trying it out can't run up transcription and AI costs. */
   freeSourceMinutes: 60,

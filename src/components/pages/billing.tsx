@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { UpgradePanel } from "@/components/upgrade-panel"
 import { Button } from "@/components/ui/button"
 import { PageSkeleton } from "@/components/ui/page"
 import { PRICING } from "@/lib/site"
@@ -12,6 +13,7 @@ type Billing = {
   plan: "free" | "pro" | "unlimited"
   billingEnabled: boolean
   subscription: { status: string; periodStart: string | null; periodEnd: string | null }
+  videos?: { used: number; limit: number | null; remaining: number | null }
   sourceMinutes: { used: number; limit: number | null; remaining: number | null }
   reels: { used: number; limit: number | null; remaining: number | null }
   canManage: boolean
@@ -101,10 +103,12 @@ export function BillingPage() {
                   ? `Cancelled. Pro stays on until ${day(data.subscription.periodEnd)}.`
                   : `$${PRICING.proMonthlyUsd}/month. Renews ${day(data.subscription.periodEnd)}.`
                 : data.plan === "free"
-                  ? `${PRICING.freeReels} reel and ${PRICING.freeSourceMinutes} minutes of source video, on us.`
-                  : data.billingEnabled
-                    ? "Admin account: no limits."
-                    : "Billing is off on this server, so there are no limits."}
+                  ? `${PRICING.freeVideos} free video, ${PRICING.freeReels} reel, and up to ${PRICING.freeSourceMinutes} minutes of source video.`
+                  : data.subscription.status === "unlimited"
+                    ? "Unlimited access unlocked."
+                    : data.billingEnabled
+                      ? "Admin account: no limits."
+                      : "Billing is off on this server, so there are no limits."}
             </p>
             {data.subscription.status === "past_due" ? (
               <p className="mt-2 border border-destructive bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">
@@ -125,7 +129,16 @@ export function BillingPage() {
             ) : null}
           </div>
         </div>
-        <div className="grid gap-px bg-border sm:grid-cols-2">
+        <div className="grid gap-px bg-border sm:grid-cols-3">
+          {data.videos ? (
+            <Meter
+              title="Videos"
+              used={data.videos.used}
+              limit={data.videos.limit}
+              unit="videos"
+              hint={data.plan === "free" ? "Lifetime free allowance." : "Unlimited."}
+            />
+          ) : null}
           <Meter
             title={data.plan === "pro" ? "Source minutes this period" : "Source minutes"}
             used={data.sourceMinutes.used}
@@ -142,6 +155,17 @@ export function BillingPage() {
           />
         </div>
       </section>
+
+      {data.plan === "free" ? (
+        <UpgradePanel
+          title="Upgrade to Pro or apply a hack code"
+          description={`Free accounts include ${PRICING.freeVideos} video (${PRICING.freeReels} reel, up to ${PRICING.freeSourceMinutes} minutes). Upgrade to Pro for $${PRICING.proMonthlyUsd}/month or enter a hack code for unlimited access.`}
+          billingEnabled={data.billingEnabled}
+          onUnlocked={async () => {
+            await load()
+          }}
+        />
+      ) : null}
 
       <p className="text-xs text-muted-foreground">
         Payments are handled by Stripe; Cleepsy never sees your card. See the <a className="underline underline-offset-2" href="/terms">Terms</a> for

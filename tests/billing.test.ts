@@ -7,10 +7,12 @@ import {
   canRenderReel,
   chargeSourceMinutes,
   effectivePlan,
+  HACK_UNLIMITED_STATUS,
   minutesFor,
   refundUsage,
   reserveReel,
   usageSummary,
+  verifyHackCode,
 } from "../src/lib/billing/plan"
 import { handleWebhook, syncSubscription } from "../src/lib/billing/stripe"
 import { tempDb } from "./helpers/db"
@@ -34,9 +36,15 @@ describe("plans", () => {
   const on = env({ STRIPE_SECRET_KEY: "sk_test_x" })
   const now = new Date("2026-12-13T00:00:00Z")
 
-  it("is unlimited without Stripe and for admins", () => {
+  it("is unlimited without Stripe locally, enforces free in production, and unlocks via hack code", () => {
     expect(effectivePlan(base, now, env({}))).toBe("unlimited")
+    expect(effectivePlan(base, now, env({ NODE_ENV: "production" }))).toBe("free")
+    expect(effectivePlan({ ...base, subscriptionStatus: HACK_UNLIMITED_STATUS }, now, env({ NODE_ENV: "production" }))).toBe("unlimited")
     expect(effectivePlan({ ...base, role: "admin" }, now, on)).toBe("unlimited")
+    expect(verifyHackCode("srjdby", env({}))).toBe(true)
+    expect(verifyHackCode(" SRJDBY ", env({}))).toBe(true)
+    expect(verifyHackCode("WRONG", env({}))).toBe(false)
+    expect(verifyHackCode("CUSTOM", env({ HACK_CODE: "CUSTOM" }))).toBe(true)
   })
 
   it("follows the subscription status, with grace while past due", () => {

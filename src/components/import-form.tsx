@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react"
 import { ArrowRight, FileVideo, Link2, Loader2, Upload, X } from "lucide-react"
 import { toast } from "sonner"
 
-import { api } from "@/components/format"
+import { ApiError, api } from "@/components/format"
+import { UpgradePanel } from "@/components/upgrade-panel"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 
@@ -43,7 +44,7 @@ function uploadWithProgress(file: File, styleId: string, onProgress: (fraction: 
         // Fall through to the status check.
       }
       if (request.status >= 200 && request.status < 300 && body.videoId && body.jobId) resolve({ videoId: body.videoId, jobId: body.jobId })
-      else reject(new Error(body.error || `Upload failed (${request.status})`))
+      else reject(new ApiError(request.status, body.error || `Upload failed (${request.status})`))
     }
     request.onerror = () => reject(new Error("The upload was interrupted."))
     request.send(file)
@@ -60,9 +61,26 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [limitReached, setLimitReached] = useState(false)
+  const [billingEnabled, setBillingEnabled] = useState(true)
   const picker = useRef<HTMLInputElement>(null)
 
+  const refreshPlan = () => {
+    api<{ plan: string; billingEnabled: boolean; videos?: { remaining: number | null } }>("/api/usage")
+      .then((usage) => {
+        setBillingEnabled(Boolean(usage.billingEnabled))
+        setLimitReached(usage.plan === "free" && usage.videos?.remaining !== null && (usage.videos?.remaining ?? 1) <= 0)
+      })
+      .catch(() => undefined)
+  }
+
   useEffect(() => {
+    api<{ plan: string; billingEnabled: boolean; videos?: { remaining: number | null } }>("/api/usage")
+      .then((usage) => {
+        setBillingEnabled(Boolean(usage.billingEnabled))
+        setLimitReached(usage.plan === "free" && usage.videos?.remaining !== null && (usage.videos?.remaining ?? 1) <= 0)
+      })
+      .catch(() => undefined)
     api<{ styles: StyleOption[] }>("/api/styles")
       .then((body) => {
         setStyles(body.styles)
@@ -92,7 +110,11 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
         setFile(null)
       }
       setAllowed(false)
+      void refreshPlan()
     } catch (error) {
+      if (error instanceof ApiError && error.status === 402) {
+        setLimitReached(true)
+      }
       toast.error(error instanceof Error ? error.message : "Couldn't start")
     } finally {
       setBusy(false)
@@ -124,6 +146,17 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
       {label}
     </button>
   )
+
+  if (limitReached) {
+    return (
+      <UpgradePanel
+        billingEnabled={billingEnabled}
+        onUnlocked={async () => {
+          await refreshPlan()
+        }}
+      />
+    )
+  }
 
   return (
     <form

@@ -9,6 +9,14 @@ export function formatBytes(bytes: number) {
   return `${(bytes / 1024 ** 3).toFixed(1)} GB free`
 }
 
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -21,6 +29,6 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   })
   const text = await response.text()
   const data = text ? JSON.parse(text) : {}
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
+  if (!response.ok) throw new ApiError(response.status, data.error || `Request failed (${response.status})`)
   return data as T
 }
