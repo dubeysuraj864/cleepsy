@@ -63,21 +63,39 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
   const [dragging, setDragging] = useState(false)
   const [limitReached, setLimitReached] = useState(false)
   const [billingEnabled, setBillingEnabled] = useState(true)
+  const [paymentProvider, setPaymentProvider] = useState<"payu" | "stripe" | null>(null)
+  const [proAmountInr, setProAmountInr] = useState<number>(1799)
   const picker = useRef<HTMLInputElement>(null)
 
   const refreshPlan = () => {
-    api<{ plan: string; billingEnabled: boolean; videos?: { remaining: number | null } }>("/api/usage")
+    api<{
+      plan: string
+      billingEnabled: boolean
+      paymentProvider?: "payu" | "stripe" | null
+      proAmountInr?: number
+      videos?: { remaining: number | null }
+    }>("/api/usage")
       .then((usage) => {
         setBillingEnabled(Boolean(usage.billingEnabled))
+        setPaymentProvider(usage.paymentProvider ?? null)
+        if (usage.proAmountInr) setProAmountInr(usage.proAmountInr)
         setLimitReached(usage.plan === "free" && usage.videos?.remaining !== null && (usage.videos?.remaining ?? 1) <= 0)
       })
       .catch(() => undefined)
   }
 
   useEffect(() => {
-    api<{ plan: string; billingEnabled: boolean; videos?: { remaining: number | null } }>("/api/usage")
+    api<{
+      plan: string
+      billingEnabled: boolean
+      paymentProvider?: "payu" | "stripe" | null
+      proAmountInr?: number
+      videos?: { remaining: number | null }
+    }>("/api/usage")
       .then((usage) => {
         setBillingEnabled(Boolean(usage.billingEnabled))
+        setPaymentProvider(usage.paymentProvider ?? null)
+        if (usage.proAmountInr) setProAmountInr(usage.proAmountInr)
         setLimitReached(usage.plan === "free" && usage.videos?.remaining !== null && (usage.videos?.remaining ?? 1) <= 0)
       })
       .catch(() => undefined)
@@ -151,6 +169,8 @@ export function ImportForm({ onStarted, size = "default" }: { onStarted: (starte
     return (
       <UpgradePanel
         billingEnabled={billingEnabled}
+        paymentProvider={paymentProvider}
+        proAmountInr={proAmountInr}
         onUnlocked={async () => {
           await refreshPlan()
         }}

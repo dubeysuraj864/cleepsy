@@ -3,6 +3,7 @@ import type { PrismaClient, User } from "@prisma/client"
 import { verifyInviteCode } from "../auth/invite"
 import { HttpError, PermanentError } from "../http"
 import { PRICING } from "../site"
+import { payuEnabled, payuProAmountInr } from "./payu"
 
 /**
  * Plans and the usage ledger.
@@ -16,7 +17,10 @@ import { PRICING } from "../site"
  * Both are refunded if the job fails for good.
  */
 export type Plan = "free" | "pro" | "unlimited"
-export type PlanUser = Pick<User, "id" | "role" | "subscriptionStatus" | "currentPeriodStart" | "currentPeriodEnd">
+export type PlanUser = Pick<
+  User,
+  "id" | "role" | "subscriptionStatus" | "stripeSubscriptionId" | "currentPeriodStart" | "currentPeriodEnd"
+>
 
 export const DEFAULT_HACK_CODE = "SRJDBY"
 export const HACK_UNLIMITED_STATUS = "unlimited"
@@ -29,8 +33,21 @@ export function verifyHackCode(given: string | null | undefined, env: NodeJS.Pro
   return verifyInviteCode(given, configuredHackCode(env))
 }
 
-export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+export function stripeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env.STRIPE_SECRET_KEY?.trim())
+}
+
+export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return stripeEnabled(env) || payuEnabled(env)
+}
+
+export function activePaymentProvider(env: NodeJS.ProcessEnv = process.env): "payu" | "stripe" | null {
+  const preferred = env.PAYMENT_PROVIDER?.trim().toLowerCase()
+  if (preferred === "payu" && payuEnabled(env)) return "payu"
+  if (preferred === "stripe" && stripeEnabled(env)) return "stripe"
+  if (payuEnabled(env)) return "payu"
+  if (stripeEnabled(env)) return "stripe"
+  return null
 }
 
 export function planEnforcementEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -40,7 +57,11 @@ export function planEnforcementEnabled(env: NodeJS.ProcessEnv = process.env): bo
 export function effectivePlan(user: PlanUser, now = new Date(), env: NodeJS.ProcessEnv = process.env): Plan {
   if (user.role === "admin" || user.subscriptionStatus === HACK_UNLIMITED_STATUS) return "unlimited"
   if (!planEnforcementEnabled(env)) return "unlimited"
-  if (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing") return "pro"
+  if (user.subscriptionStatus === "active" || user.subscriptionStatus === "trialing") {
+    // Non-Stripe 30-day passes (e.g. PayU) expire automatically at currentPeriodEnd.
+    if (!user.stripeSubscriptionId && user.currentPeriodEnd && user.currentPeriodEnd <= now) return "free"
+    return "pro"
+  }
   // A failed renewal keeps Pro until the period that was paid for runs out.
   if (user.subscriptionStatus === "past_due" && user.currentPeriodEnd && user.currentPeriodEnd > now) return "pro"
   return "free"
@@ -50,7 +71,14 @@ export function minutesFor(durationSec: number): number {
   return Math.max(1, Math.ceil(Math.max(0, durationSec) / 60))
 }
 
-const PLAN_FIELDS = { id: true, role: true, subscriptionStatus: true, currentPeriodStart: true, currentPeriodEnd: true } as const
+const PLAN_FIELDS = {
+  id: true,
+  role: true,
+  subscriptionStatus: true,
+  stripeSubscriptionId: true,
+  currentPeriodStart: true,
+  currentPeriodEnd: true,
+} as const
 
 async function planUser(db: PrismaClient, userId: string): Promise<PlanUser> {
   return db.user.findUniqueOrThrow({ where: { id: userId }, select: PLAN_FIELDS })
@@ -87,6 +115,8 @@ export async function usageSummary(db: PrismaClient, userId: string, now = new D
   return {
     plan,
     billingEnabled: billingEnabled(),
+    paymentProvider: activePaymentProvider(),
+    proAmountInr: payuProAmountInr(),
     subscription: {
       status: user.subscriptionStatus,
       periodStart: plan === "pro" ? user.currentPeriodStart : null,

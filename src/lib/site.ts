@@ -13,6 +13,7 @@ export const LEGAL_UPDATED = "December 13, 2026"
 
 export const PRICING = {
   proMonthlyUsd: 20,
+  proMonthlyInr: 1799,
   proSourceMinutes: 300,
   freeVideos: 1,
   freeReels: 1,

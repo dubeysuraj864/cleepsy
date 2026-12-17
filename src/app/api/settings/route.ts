@@ -1,22 +1,10 @@
 import type { NextRequest } from "next/server"
 
-import { aiModelName, aiProvider } from "@/lib/ai/provider"
 import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { readJson } from "@/lib/http"
 import { getSettings, publicSettings, updateSettings } from "@/lib/settings/store"
-
-function aiInfo(ollamaModel: string) {
-  const provider = aiProvider()
-  const model = aiModelName(process.env, ollamaModel)
-  const configured =
-    provider === "nvidia"
-      ? Boolean(process.env.NVIDIA_API_KEY?.trim())
-      : provider === "claude"
-        ? Boolean(process.env.ANTHROPIC_API_KEY?.trim())
-        : true
-  return { provider, model, configured }
-}
+import { serverAiSummary } from "@/lib/system/doctor"
 
 export async function GET(request: NextRequest) {
   return withUser(request, async (user) => {
@@ -24,7 +12,7 @@ export async function GET(request: NextRequest) {
     return Response.json({
       settings: publicSettings(settings),
       isAdmin: user.role === "admin",
-      ai: aiInfo(settings.ollamaModel),
+      ai: serverAiSummary(settings.ollamaModel),
     })
   })
 }
@@ -36,7 +24,7 @@ export async function PUT(request: NextRequest) {
     return Response.json({
       settings: publicSettings(settings),
       isAdmin: user.role === "admin",
-      ai: aiInfo(settings.ollamaModel),
+      ai: serverAiSummary(settings.ollamaModel),
     })
   })
 }

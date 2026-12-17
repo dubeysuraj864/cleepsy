@@ -38,4 +38,10 @@ export async function prepareDatabase() {
   globalForPrisma.connected = true
 }
 
+/** Drops cached connection state after network sleep or socket hang so the next query reconnects. */
+export async function resetDatabase() {
+  globalForPrisma.connected = false
+  await prisma.$disconnect().catch(() => undefined)
+}
+
 export type Db = PrismaClient

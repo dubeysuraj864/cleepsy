@@ -12,6 +12,8 @@ import { PRICING } from "@/lib/site"
 type Billing = {
   plan: "free" | "pro" | "unlimited"
   billingEnabled: boolean
+  paymentProvider?: "payu" | "stripe" | null
+  proAmountInr?: number
   subscription: { status: string; periodStart: string | null; periodEnd: string | null }
   videos?: { used: number; limit: number | null; remaining: number | null }
   sourceMinutes: { used: number; limit: number | null; remaining: number | null }
@@ -59,6 +61,7 @@ export function BillingPage() {
     timer = setTimeout(() => {
       if (checkout === "success") setNotice("Confirming your payment…")
       if (checkout === "cancelled") setNotice("Checkout was cancelled. You weren't charged.")
+      if (checkout === "pending") setNotice("Payment is still pending confirmation. Refresh in a moment once PayU confirms it.")
       void poll()
     }, 0)
     return () => clearTimeout(timer)
@@ -101,7 +104,9 @@ export function BillingPage() {
               {data.plan === "pro"
                 ? data.cancelAtPeriodEnd
                   ? `Cancelled. Pro stays on until ${day(data.subscription.periodEnd)}.`
-                  : `$${PRICING.proMonthlyUsd}/month. Renews ${day(data.subscription.periodEnd)}.`
+                  : data.paymentProvider === "payu"
+                    ? `₹${(data.proAmountInr ?? PRICING.proMonthlyInr).toLocaleString("en-IN")}/month via PayU. Active until ${day(data.subscription.periodEnd)}.`
+                    : `$${PRICING.proMonthlyUsd}/month. Renews ${day(data.subscription.periodEnd)}.`
                 : data.plan === "free"
                   ? `${PRICING.freeVideos} free video, ${PRICING.freeReels} reel, and up to ${PRICING.freeSourceMinutes} minutes of source video.`
                   : data.subscription.status === "unlimited"
@@ -119,7 +124,13 @@ export function BillingPage() {
           <div className="flex flex-wrap gap-2">
             {data.plan === "free" && data.billingEnabled ? (
               <Button onClick={() => go("checkout")} disabled={busy !== ""} className="font-mono tracking-[0.08em] uppercase">
-                {busy === "checkout" ? "Opening Stripe…" : `Go Pro · $${PRICING.proMonthlyUsd}/mo`}
+                {busy === "checkout"
+                  ? data.paymentProvider === "payu"
+                    ? "Opening PayU…"
+                    : "Opening Stripe…"
+                  : data.paymentProvider === "payu"
+                    ? `Go Pro · ₹${(data.proAmountInr ?? PRICING.proMonthlyInr).toLocaleString("en-IN")}/mo`
+                    : `Go Pro · $${PRICING.proMonthlyUsd}/mo`}
               </Button>
             ) : null}
             {data.canManage && data.billingEnabled ? (
@@ -159,8 +170,14 @@ export function BillingPage() {
       {data.plan === "free" ? (
         <UpgradePanel
           title="Upgrade to Pro or apply a hack code"
-          description={`Free accounts include ${PRICING.freeVideos} video (${PRICING.freeReels} reel, up to ${PRICING.freeSourceMinutes} minutes). Upgrade to Pro for $${PRICING.proMonthlyUsd}/month or enter a hack code for unlimited access.`}
+          description={`Free accounts include ${PRICING.freeVideos} video (${PRICING.freeReels} reel, up to ${PRICING.freeSourceMinutes} minutes). Upgrade to Pro for ${
+            data.paymentProvider === "payu"
+              ? `₹${(data.proAmountInr ?? PRICING.proMonthlyInr).toLocaleString("en-IN")}/month`
+              : `$${PRICING.proMonthlyUsd}/month`
+          } or enter a hack code for unlimited access.`}
           billingEnabled={data.billingEnabled}
+          paymentProvider={data.paymentProvider ?? null}
+          proAmountInr={data.proAmountInr ?? PRICING.proMonthlyInr}
           onUnlocked={async () => {
             await load()
           }}
@@ -168,8 +185,8 @@ export function BillingPage() {
       ) : null}
 
       <p className="text-xs text-muted-foreground">
-        Payments are handled by Stripe; Cleepsy never sees your card. See the <a className="underline underline-offset-2" href="/terms">Terms</a> for
-        cancellation and refunds.
+        Payments are handled by {data.paymentProvider === "payu" ? "PayU" : "Stripe"}; Cleepsy never sees your card. See the{" "}
+        <a className="underline underline-offset-2" href="/terms">Terms</a> for cancellation and refunds.
       </p>
     </div>
   )

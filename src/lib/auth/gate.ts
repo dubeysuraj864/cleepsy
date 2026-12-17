@@ -33,6 +33,9 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/session",
   // Authenticated by its Stripe-Signature header instead of a session.
   "/api/billing/webhook",
+  // Verified via PayU server-to-server status / HMAC signature.
+  "/api/billing/payu/callback",
+  "/api/billing/payu/webhook",
   ...MARKETING_PATHS,
 ])
 

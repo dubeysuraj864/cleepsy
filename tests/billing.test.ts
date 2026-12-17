@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import Stripe from "stripe"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  activePaymentProvider,
   assertCanStartSource,
   autoRenderCount,
   canRenderReel,
@@ -14,6 +16,12 @@ import {
   usageSummary,
   verifyHackCode,
 } from "../src/lib/billing/plan"
+import {
+  payuRequestHash,
+  signPayuCallback,
+  verifyPayuCallback,
+  verifyPayuResponseHash,
+} from "../src/lib/billing/payu"
 import { handleWebhook, syncSubscription } from "../src/lib/billing/stripe"
 import { tempDb } from "./helpers/db"
 
@@ -32,7 +40,7 @@ afterEach(() => {
 })
 
 describe("plans", () => {
-  const base = { id: "u", role: "user", subscriptionStatus: "", currentPeriodStart: null, currentPeriodEnd: null }
+  const base = { id: "u", role: "user", subscriptionStatus: "", stripeSubscriptionId: null, currentPeriodStart: null, currentPeriodEnd: null }
   const on = env({ STRIPE_SECRET_KEY: "sk_test_x" })
   const now = new Date("2026-12-13T00:00:00Z")
 
@@ -61,6 +69,61 @@ describe("plans", () => {
     expect(minutesFor(60)).toBe(1)
     expect(minutesFor(61)).toBe(2)
     expect(minutesFor(45 * 60)).toBe(45)
+  })
+
+  it("supports PayU payment links, callback HMAC, SHA-512 hash, and 30-day Pro expiry", () => {
+    const payuOn = env({
+      PAYU_CLIENT_ID: "cid",
+      PAYU_CLIENT_SECRET: "csec",
+      PAYU_MERCHANT_ID: "87907921",
+      SESSION_SECRET: "secret-0123456789abcdef",
+    })
+    expect(activePaymentProvider(payuOn)).toBe("payu")
+    expect(effectivePlan(base, now, payuOn)).toBe("free")
+    expect(
+      effectivePlan(
+        { ...base, subscriptionStatus: "active", currentPeriodEnd: new Date("2027-01-13T00:00:00Z") },
+        now,
+        payuOn,
+      ),
+    ).toBe("pro")
+    expect(
+      effectivePlan(
+        { ...base, subscriptionStatus: "active", currentPeriodEnd: new Date("2026-12-01T00:00:00Z") },
+        now,
+        payuOn,
+      ),
+    ).toBe("free")
+
+    const sig = signPayuCallback("user_1", "CLP123", payuOn)
+    expect(verifyPayuCallback(sig, "user_1", "CLP123", payuOn)).toBe(true)
+    expect(verifyPayuCallback(sig, "user_2", "CLP123", payuOn)).toBe(false)
+
+    const hash = payuRequestHash(
+      { key: "jqDLCk", txnid: "tx1", amount: "1799.00", productinfo: "Pro", firstname: "Suraj", email: "s@example.com", udf1: "user_1" },
+      "test_salt",
+    )
+    expect(hash).toHaveLength(128)
+    const responseHash = createHash("sha512")
+      .update("test_salt|success||||||||||user_1|s@example.com|Suraj|Pro|1799.00|tx1|jqDLCk")
+      .digest("hex")
+    expect(
+      verifyPayuResponseHash(
+        {
+          key: "jqDLCk",
+          txnid: "tx1",
+          amount: "1799.00",
+          productinfo: "Pro",
+          firstname: "Suraj",
+          email: "s@example.com",
+          udf1: "user_1",
+          status: "success",
+          hash: responseHash,
+        },
+        "test_salt",
+      ),
+    ).toBe(true)
+    expect(verifyPayuResponseHash({ status: "success", hash: "bad" }, "test_salt")).toBe(false)
   })
 })
 

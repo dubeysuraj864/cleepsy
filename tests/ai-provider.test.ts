@@ -11,6 +11,7 @@ vi.mock("@anthropic-ai/sdk", () => ({
 import { claudeModel, DEFAULT_CLAUDE_MODEL } from "../src/lib/ai/claude"
 import { DEFAULT_NVIDIA_MODEL, nvidiaModel, nvidiaStructured } from "../src/lib/ai/nvidia"
 import { aiModelName, aiProvider, resolveRankingModel } from "../src/lib/ai/provider"
+import { serverAiSummary } from "../src/lib/system/doctor"
 import { gate, isPublicPath } from "../src/lib/auth/gate"
 
 const settings = { ollamaBaseUrl: "http://127.0.0.1:1", ollamaModel: "llama3.2:3b" }
@@ -53,6 +54,19 @@ describe("AI provider switch", () => {
     expect(model?.engine).toBe("nvidia")
 
     await expect(resolveRankingModel(settings, env({ AI_PROVIDER: "nvidia" }))).rejects.toThrow(/NVIDIA_API_KEY/)
+  })
+
+  it("reports live server AI summary for Overview and Settings without Ollama", () => {
+    expect(serverAiSummary("llama3.2:3b", env({ AI_PROVIDER: "nvidia", NVIDIA_API_KEY: "nvapi-x" }))).toEqual({
+      provider: "nvidia",
+      model: DEFAULT_NVIDIA_MODEL,
+      configured: true,
+    })
+    expect(serverAiSummary("llama3.2:3b", env({ AI_PROVIDER: "nvidia" }))).toEqual({
+      provider: "nvidia",
+      model: DEFAULT_NVIDIA_MODEL,
+      configured: false,
+    })
   })
 })
 
