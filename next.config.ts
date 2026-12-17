@@ -13,7 +13,11 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   serverExternalPackages: ["@prisma/client", "prisma", "googleapis", "@vercel/sandbox"],
   outputFileTracingIncludes: {
-    "/api/**": ["./assets/**", "./prisma/schema.prisma"],
+    "/api/**": ["./assets/worker/**", "./assets/fonts/**", "./prisma/schema.prisma"],
+    "/api/**/*": ["./assets/worker/**", "./assets/fonts/**", "./prisma/schema.prisma"],
+  },
+  outputFileTracingExcludes: {
+    "*": ["./vendor/**", "./data/**", "./.next/cache/**"],
   },
   turbopack: {
     rules: {
