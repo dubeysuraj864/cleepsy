@@ -1,8 +1,8 @@
 # Cleepsy job worker: FFmpeg + whisper.cpp + yt-dlp + Node.
 #   docker build -f Dockerfile.worker -t cleepsy-worker .
 #   docker run --env-file .env.worker cleepsy-worker
-# Needs DATABASE_URL, TOKEN_ENCRYPTION_KEY, STORAGE_DRIVER=r2 + R2_*, AI_PROVIDER/ANTHROPIC_API_KEY,
-# and GOOGLE_CLIENT_ID/SECRET for YouTube uploads. Runs on Railway, Fly.io or any Docker host.
+# Needs DATABASE_URL, TOKEN_ENCRYPTION_KEY, STORAGE_DRIVER=r2 (or blob) + credentials,
+# AI_PROVIDER=nvidia + NVIDIA_API_KEY (or claude + ANTHROPIC_API_KEY), and GOOGLE_CLIENT_ID/SECRET.
 
 # --- whisper.cpp ---------------------------------------------------------------
 FROM debian:bookworm-slim AS whisper

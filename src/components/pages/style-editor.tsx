@@ -426,7 +426,7 @@ export function StyleEditorPage() {
                   ))}
                 </ul>
               ) : (
-                <p className="text-xs text-muted-foreground">Screenshots of captions or thumbnails you like. Claude reads them alongside the samples.</p>
+                <p className="text-xs text-muted-foreground">Screenshots of captions or thumbnails you like. The server AI reads them alongside the samples.</p>
               )}
             </div>
 

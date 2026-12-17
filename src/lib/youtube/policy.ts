@@ -111,23 +111,11 @@ export function applyQuota(
   return { ok: true, day: today, used: used + cost }
 }
 
-export function youtubeTags(hashtags: string[]): string[] {
-  const tags: string[] = []
-  for (const raw of hashtags) {
-    const tag = raw.replace(/^#/, "").trim()
-    if (!tag || tags.some((existing) => existing.toLowerCase() === tag.toLowerCase())) continue
-    tags.push(tag.slice(0, 30))
-    if (tags.join(",").length > 450) {
-      tags.pop()
-      break
-    }
-  }
-  return tags.slice(0, 15)
-}
-
 export function withMarker(description: string, marker: string): string {
   if (description.includes(marker)) return description.slice(0, 5000)
   const base = description.trim()
   const suffix = `\n\n—\n${marker}`
   return `${base}${suffix}`.slice(0, 5000)
 }
+
+export { extractYoutubeVideoId, formatStudioDescription, youtubeStudioUploadUrl, youtubeTags } from "./studio"

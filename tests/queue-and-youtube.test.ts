@@ -9,8 +9,11 @@ import {
   assertPublicAllowed,
   clipIdempotencyKey,
   decideUpload,
+  extractYoutubeVideoId,
+  formatStudioDescription,
   nextOccurrence,
   youtubePublishPlan,
+  youtubeStudioUploadUrl,
 } from "../src/lib/youtube/policy"
 
 describe("queue policy", () => {
@@ -131,6 +134,21 @@ describe("upload policy", () => {
     expect(applyQuota({ day: "2026-01-01", used: 9000, limit: 10000 }, "2026-01-02", 1600)).toEqual({ ok: true, day: "2026-01-02", used: 1600 })
     const blocked = applyQuota({ day: "2026-01-02", used: 9000, limit: 10000 }, "2026-01-02", 1600)
     expect(blocked.ok).toBe(false)
+  })
+
+  it("extracts YouTube video ids and formats YouTube Studio descriptions and upload links", () => {
+    expect(extractYoutubeVideoId("dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYoutubeVideoId("https://youtube.com/shorts/dQw4w9WgXcQ?feature=share")).toBe("dQw4w9WgXcQ")
+    expect(extractYoutubeVideoId("https://youtu.be/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYoutubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ")
+    expect(extractYoutubeVideoId("https://example.com/not-youtube")).toBe("")
+    expect(extractYoutubeVideoId("bad")).toBe("")
+
+    expect(formatStudioDescription("Clutch round #shorts", ["#Shorts", "#Gaming", "gaming"])).toBe(
+      "Clutch round #shorts\n\n#Gaming",
+    )
+    expect(youtubeStudioUploadUrl("")).toBe("https://studio.youtube.com")
+    expect(youtubeStudioUploadUrl("UC123")).toBe("https://studio.youtube.com/channel/UC123/videos/upload?d=ud")
   })
 })
 

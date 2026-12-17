@@ -30,7 +30,7 @@ export async function detectHighlights(input: {
 
   let drafts: HighlightDraft[] = []
   if (!input.model) {
-    notes.push("Ollama was not used. Moments were ranked from the transcript itself.")
+    notes.push("No AI model was used. Moments were ranked from the transcript itself.")
     drafts = heuristicHighlights(input.segments, minDur, maxDur, count)
   } else {
     const windows = transcriptWindows(input.segments)
