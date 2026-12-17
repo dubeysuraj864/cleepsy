@@ -16,7 +16,8 @@ RUN git clone https://github.com/ggml-org/whisper.cpp /whisper \
  && cd /whisper && git checkout "$WHISPER_REF" \
  && cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF \
  && cmake --build build -j"$(nproc)" --target whisper-cli \
- && bash models/download-ggml-model.sh "$WHISPER_MODEL"
+ && bash models/download-ggml-model.sh "$WHISPER_MODEL" \
+ && (bash models/download-vad-model.sh silero-v5.1.2 || true)
 
 # --- app dependencies ------------------------------------------------------------
 FROM node:22-bookworm-slim AS deps
@@ -40,6 +41,7 @@ COPY --from=whisper /whisper/build/bin/whisper-cli ./vendor/whisper.cpp/build/bi
 COPY --from=whisper /whisper/models/ggml-*.bin ./vendor/whisper.cpp/models/
 COPY package.json package-lock.json tsconfig.json ./
 COPY prisma ./prisma
+COPY assets ./assets
 COPY src ./src
 COPY scripts/with-ffmpeg.sh ./scripts/with-ffmpeg.sh
 ENV NODE_ENV=production \

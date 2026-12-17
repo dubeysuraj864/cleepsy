@@ -22,7 +22,7 @@ export async function recordHeartbeat(db: PrismaClient, now = new Date()) {
   const report: Report = {
     tools: toolReport(settings),
     disk: diskStatus(local.root, settings.diskWarnThresholdGb),
-    host: hostname(),
+    host: process.env.VERCEL_REGION ? `vercel (${process.env.VERCEL_REGION})` : hostname(),
     pid: process.pid,
   }
   await db.appSetting.update({
