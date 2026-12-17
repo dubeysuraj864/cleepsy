@@ -12,6 +12,8 @@ export function runtimeDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string
     if (pooled && !url.searchParams.has("pgbouncer")) url.searchParams.set("pgbouncer", "true")
     if (!url.searchParams.has("connection_limit")) url.searchParams.set("connection_limit", pooled ? "10" : "5")
     if (!url.searchParams.has("pool_timeout")) url.searchParams.set("pool_timeout", "30")
+    if (!url.searchParams.has("connect_timeout")) url.searchParams.set("connect_timeout", "10")
+    if (!url.searchParams.has("socket_timeout")) url.searchParams.set("socket_timeout", "30")
     return url.toString()
   } catch {
     return raw
