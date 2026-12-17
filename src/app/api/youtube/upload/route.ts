@@ -19,6 +19,18 @@ export async function POST(request: NextRequest) {
     if (!body.clipId) throw new HttpError(400, "Choose a clip to upload.")
     const clip = await prisma.clip.findFirst({ where: { id: body.clipId, userId: user.id } })
     if (!clip?.outputKey) throw new HttpError(400, "Render the clip before uploading it.")
+    if (clip.status === "published" || clip.status === "uploaded") {
+      throw new HttpError(400, "This clip is already published on YouTube.")
+    }
+    const existingUpload = await prisma.upload.findFirst({
+      where: {
+        clipId: clip.id,
+        OR: [{ youtubeVideoId: { not: "" } }, { status: { in: ["uploading", "uploaded", "scheduled"] } }],
+      },
+    })
+    if (existingUpload) {
+      throw new HttpError(400, "This clip already has an active or completed YouTube upload.")
+    }
     const token = await youtubeConnection(prisma, user.id)
     if (!token) throw new HttpError(400, "Connect YouTube before uploading.")
     const settings = await getSettings(prisma, user.id)

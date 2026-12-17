@@ -18,8 +18,8 @@ export async function GET(request: NextRequest) {
       prisma.sourceVideo.aggregate({ where: { userId: user.id }, _sum: { durationSec: true } }),
       prisma.clip.count({ where: { userId: user.id } }),
       prisma.clip.count({ where: { userId: user.id, outputKey: { not: "" } } }),
-      prisma.upload.count({ where: { userId: user.id, status: "published" } }),
-      prisma.upload.count({ where: { userId: user.id, status: { in: ["pending", "uploading"] } } }),
+      prisma.upload.count({ where: { userId: user.id, status: "uploaded" } }),
+      prisma.upload.count({ where: { userId: user.id, status: { in: ["pending", "uploading", "scheduled"] } } }),
       prisma.job.count({ where: { userId: user.id, status: { in: ["pending", "running"] } } }),
     ])
     // Limits that apply even when billing is off: worker disk space and YouTube's daily quota.

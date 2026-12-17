@@ -46,6 +46,7 @@ type Clip = {
   hashtags: string[]
   status: string
   outputKey: string
+  uploads?: { id: string; status: string; youtubeVideoId: string }[]
 }
 
 const PRIVACY_LABEL: Record<string, string> = {
@@ -66,6 +67,7 @@ export function PublishingPage() {
   const [pendingClip, setPendingClip] = useState<string | null>(null)
   const [editingClip, setEditingClip] = useState<Clip | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
+  const [uploadingClipId, setUploadingClipId] = useState<string | null>(null)
 
   async function load() {
     try {
@@ -75,7 +77,14 @@ export function PublishingPage() {
       ])
       setStatus(next)
       setPrivacy(next.settings.defaultPrivacy || "private")
-      setClips(library.clips.filter((clip) => clip.outputKey))
+      setClips(
+        library.clips.filter((clip) => {
+          if (!clip.outputKey) return false
+          const latest = clip.uploads?.[0]
+          if (latest?.youtubeVideoId || latest?.status === "uploaded" || latest?.status === "scheduled") return false
+          return true
+        }),
+      )
       setError("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load publishing")
@@ -109,6 +118,7 @@ export function PublishingPage() {
   }
 
   async function upload(clipId: string, confirmPublic: boolean) {
+    setUploadingClipId(clipId)
     try {
       const when = uploadMode === "schedule" ? scheduleAt : ""
       if (uploadMode === "schedule" && !when) {
@@ -129,6 +139,8 @@ export function PublishingPage() {
       await load()
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "Upload failed")
+    } finally {
+      setUploadingClipId(null)
     }
   }
 
@@ -306,10 +318,18 @@ export function PublishingPage() {
                 </Button>
                 <Button
                   size="sm"
-                  disabled={uploadMode === "schedule" && !scheduleAt}
+                  disabled={
+                    (uploadMode === "schedule" && !scheduleAt) ||
+                    uploadingClipId === clip.id ||
+                    clip.uploads?.[0]?.status === "uploading"
+                  }
                   onClick={() => askUpload(clip.id)}
                 >
-                  {uploadMode === "schedule" ? "Schedule upload" : "Upload now"}
+                  {uploadingClipId === clip.id || clip.uploads?.[0]?.status === "uploading"
+                    ? "Uploading…"
+                    : uploadMode === "schedule"
+                      ? "Schedule upload"
+                      : "Upload now"}
                 </Button>
               </div>
             </div>

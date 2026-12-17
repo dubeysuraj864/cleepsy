@@ -1,5 +1,6 @@
 "use client"
 
+import { ExternalLink } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -32,6 +33,15 @@ type Scores = {
   sceneMeasured?: boolean
 }
 
+type ClipUpload = {
+  id: string
+  status: string
+  youtubeVideoId: string
+  privacy: string
+  scheduledAt: string | null
+  publishAt: string | null
+}
+
 type Clip = {
   id: string
   title: string
@@ -47,6 +57,7 @@ type Clip = {
   outputKey: string
   error: string
   sourceTitle: string
+  uploads?: ClipUpload[]
 }
 
 const SCORE_LABELS: { key: keyof Scores; label: string }[] = [
@@ -144,7 +155,7 @@ export function LibraryPage() {
         body: JSON.stringify({ clipId: clip.id, confirmPublic }),
       })
       const body = (await response.json().catch(() => ({}))) as { error?: string; created?: boolean }
-      if (response.status === 409) {
+      if (response.status === 409 && /confirm/i.test(body.error || "")) {
         setConfirmUploadClipId(clip.id)
         return
       }
@@ -214,7 +225,17 @@ export function LibraryPage() {
         </Card>
       )}
       <div className="grid gap-5">
-        {clips.map((clip) => (
+        {clips.map((clip) => {
+          const latestUpload = clip.uploads?.[0]
+          const isPublished =
+            clip.status === "published" ||
+            clip.status === "uploaded" ||
+            latestUpload?.status === "uploaded" ||
+            latestUpload?.status === "scheduled" ||
+            Boolean(latestUpload?.youtubeVideoId)
+          const isUploading = !isPublished && (latestUpload?.status === "pending" || latestUpload?.status === "uploading")
+          const isApproved = clip.status === "approved"
+          return (
           <Card key={clip.id}>
             <CardHeader className="border-b border-border pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -236,15 +257,34 @@ export function LibraryPage() {
                 )}
               </div>
               <div className="space-y-3">
-                <Input value={clip.title} onChange={(event) => update(clip.id, { title: event.target.value })} />
-                <Textarea value={clip.description} onChange={(event) => update(clip.id, { description: event.target.value })} />
+                <Input
+                  value={clip.title}
+                  disabled={isPublished}
+                  onChange={(event) => update(clip.id, { title: event.target.value })}
+                />
+                <Textarea
+                  value={clip.description}
+                  disabled={isPublished}
+                  onChange={(event) => update(clip.id, { description: event.target.value })}
+                />
                 <Input
                   value={clip.hashtags.join(" ")}
+                  disabled={isPublished}
                   onChange={(event) => update(clip.id, { hashtags: event.target.value.split(/\s+/).filter(Boolean) })}
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <LabelledNumber label="Start (sec)" value={clip.startSec} onChange={(startSec) => update(clip.id, { startSec })} />
-                  <LabelledNumber label="End (sec)" value={clip.endSec} onChange={(endSec) => update(clip.id, { endSec })} />
+                  <LabelledNumber
+                    label="Start (sec)"
+                    value={clip.startSec}
+                    disabled={isPublished}
+                    onChange={(startSec) => update(clip.id, { startSec })}
+                  />
+                  <LabelledNumber
+                    label="End (sec)"
+                    value={clip.endSec}
+                    disabled={isPublished}
+                    onChange={(endSec) => update(clip.id, { endSec })}
+                  />
                 </div>
                 <p className="border-l-2 border-primary pl-2.5 font-mono text-[11px] text-muted-foreground">
                   {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · confidence {Math.round(clip.confidence * 100)}% · {clip.reason}
@@ -263,54 +303,75 @@ export function LibraryPage() {
                   ))}
                 </div>
                 {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <Button size="sm" disabled={busyId === clip.id} onClick={() => save(clip)}>Save</Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busyId === clip.id}
-                    onClick={async () => {
-                      setBusyId(clip.id)
-                      try {
-                        await save(clip)
-                        await api(`/api/clips/${clip.id}/render`, { method: "POST" })
-                        toast.success("Render queued")
-                      } catch (reason) {
-                        toast.error(reason instanceof Error ? reason.message : "Regenerate failed")
-                      } finally {
-                        setBusyId(null)
-                      }
-                    }}
-                  >
-                    Regenerate
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={!clip.outputKey || clip.status === "approved" || clip.status === "uploaded" || busyId === clip.id}
-                    onClick={async () => {
-                      setBusyId(clip.id)
-                      try {
-                        await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
-                        toast.success("Approved")
-                        await load()
-                      } catch (reason) {
-                        toast.error(reason instanceof Error ? reason.message : "Approve failed")
-                      } finally {
-                        setBusyId(null)
-                      }
-                    }}
-                  >
-                    {clip.status === "uploaded" ? "Uploaded" : clip.status === "approved" ? "Approved" : "Approve"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={!clip.outputKey || clip.status === "uploaded" || busyId === clip.id}
-                    onClick={() => void uploadNow(clip, false)}
-                  >
-                    {clip.status === "uploaded" ? "Uploaded" : busyId === clip.id ? "Queuing…" : "Upload now"}
-                  </Button>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {isPublished ? (
+                    <>
+                      <span className="border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-[11px] font-semibold tracking-[0.06em] text-primary uppercase">
+                        {latestUpload?.status === "scheduled" ? "Scheduled on YouTube" : "Published on YouTube"}
+                      </span>
+                      {latestUpload?.youtubeVideoId ? (
+                        <a
+                          href={`https://youtube.com/shorts/${latestUpload.youtubeVideoId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
+                        >
+                          View Short
+                          <ExternalLink className="size-3" />
+                        </a>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <Button size="sm" disabled={busyId === clip.id} onClick={() => save(clip)}>Save</Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busyId === clip.id}
+                        onClick={async () => {
+                          setBusyId(clip.id)
+                          try {
+                            await save(clip)
+                            await api(`/api/clips/${clip.id}/render`, { method: "POST" })
+                            toast.success("Render queued")
+                          } catch (reason) {
+                            toast.error(reason instanceof Error ? reason.message : "Regenerate failed")
+                          } finally {
+                            setBusyId(null)
+                          }
+                        }}
+                      >
+                        Regenerate
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!clip.outputKey || isApproved || isUploading || busyId === clip.id}
+                        onClick={async () => {
+                          setBusyId(clip.id)
+                          try {
+                            await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
+                            toast.success("Approved")
+                            await load()
+                          } catch (reason) {
+                            toast.error(reason instanceof Error ? reason.message : "Approve failed")
+                          } finally {
+                            setBusyId(null)
+                          }
+                        }}
+                      >
+                        {isApproved ? "Approved" : "Approve"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!clip.outputKey || isUploading || busyId === clip.id}
+                        onClick={() => void uploadNow(clip, false)}
+                      >
+                        {isUploading ? "Uploading…" : busyId === clip.id ? "Queuing…" : "Upload now"}
+                      </Button>
+                    </>
+                  )}
                   <Button
                     size="sm"
                     variant="destructive"
@@ -334,7 +395,8 @@ export function LibraryPage() {
               </div>
             </CardContent>
           </Card>
-        ))}
+          )
+        })}
       </div>
       <Dialog open={confirmUploadClipId !== null} onOpenChange={(open) => !open && setConfirmUploadClipId(null)}>
         <DialogContent>
@@ -361,11 +423,11 @@ export function LibraryPage() {
   )
 }
 
-function LabelledNumber({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+function LabelledNumber({ label, value, disabled, onChange }: { label: string; value: number; disabled?: boolean; onChange: (value: number) => void }) {
   return (
     <label className="space-y-1.5 text-[13px] font-medium text-muted-foreground">
       {label}
-      <Input type="number" step="0.1" value={value} onChange={(event) => onChange(Number(event.target.value))} />
+      <Input type="number" step="0.1" disabled={disabled} value={value} onChange={(event) => onChange(Number(event.target.value))} />
     </label>
   )
 }

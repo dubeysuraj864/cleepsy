@@ -11,6 +11,9 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     const { id } = await context.params
     const clip = await prisma.clip.findFirst({ where: { id, userId: user.id } })
     if (!clip) throw new HttpError(404, "Clip not found.")
+    if (clip.status === "published" || clip.status === "uploaded") {
+      throw new HttpError(400, "Published clips cannot be edited or re-cut.")
+    }
     const body = await readJson<{
       title?: string
       description?: string
