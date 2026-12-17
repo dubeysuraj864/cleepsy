@@ -10,6 +10,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const { id } = await context.params
     const clip = await prisma.clip.findFirst({ where: { id, userId: user.id } })
     if (!clip) throw new HttpError(404, "Clip not found.")
+    if (clip.status === "published" || clip.status === "uploaded") {
+      throw new HttpError(400, "This clip is already published.")
+    }
+    if (clip.status === "approved") {
+      return Response.json({ clip, scheduledJobId: null, alreadyApproved: true })
+    }
     if (!clip.outputKey) throw new HttpError(400, "Render the clip before approving it.")
     const updated = await prisma.clip.update({ where: { id }, data: { status: "approved", error: "" } })
     const scheduled = await scheduleApprovedClip(prisma, id)
