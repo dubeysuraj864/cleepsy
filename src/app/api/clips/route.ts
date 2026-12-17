@@ -9,7 +9,16 @@ export async function GET(request: NextRequest) {
     const clips = await prisma.clip.findMany({
       where: status ? { userId: user.id, status } : { userId: user.id },
       orderBy: { createdAt: "desc" },
-      include: { sourceVideo: true, uploads: { orderBy: { createdAt: "desc" }, take: 1 } },
+      include: {
+        sourceVideo: true,
+        uploads: { orderBy: { createdAt: "desc" }, take: 1 },
+        jobs: {
+          where: { status: { in: ["pending", "running"] } },
+          orderBy: { createdAt: "desc" },
+          take: 2,
+          select: { id: true, type: true, status: true, progress: true, message: true },
+        },
+      },
     })
     return Response.json({
       clips: clips.map((clip) => ({

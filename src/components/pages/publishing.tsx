@@ -1,6 +1,6 @@
 "use client"
 
-import { CalendarClock, Pencil, Send } from "lucide-react"
+import { CalendarClock, Loader2, Pencil, Send } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
@@ -47,6 +47,7 @@ type Clip = {
   status: string
   outputKey: string
   uploads?: { id: string; status: string; youtubeVideoId: string }[]
+  jobs?: { id: string; type: string; status: string; progress: number; message: string }[]
 }
 
 const PRIVACY_LABEL: Record<string, string> = {
@@ -105,7 +106,11 @@ export function PublishingPage() {
         window.history.replaceState(null, "", url.pathname + url.search)
       }
     }, 0)
-    return () => clearTimeout(kick)
+    const timer = setInterval(() => void load(), 3000)
+    return () => {
+      clearTimeout(kick)
+      clearInterval(timer)
+    }
   }, [])
 
   async function connect() {
@@ -303,37 +308,46 @@ export function PublishingPage() {
             </div>
           </div>
           {clips.length === 0 && <p className="text-sm text-muted-foreground">Approve a rendered clip in the library first.</p>}
-          {clips.map((clip) => (
-            <div key={clip.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{clip.title}</p>
-                {clip.description ? (
-                  <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{clip.description}</p>
-                ) : null}
+          {clips.map((clip) => {
+            const uploadJob = clip.jobs?.find((j) => j.type === "upload_youtube")
+            const isUploading =
+              uploadingClipId === clip.id ||
+              clip.uploads?.[0]?.status === "pending" ||
+              clip.uploads?.[0]?.status === "uploading" ||
+              Boolean(uploadJob)
+            return (
+              <div key={clip.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{clip.title}</p>
+                  {clip.description ? (
+                    <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{clip.description}</p>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button size="sm" variant="outline" disabled={isUploading} onClick={() => setEditingClip({ ...clip })}>
+                    <Pencil className="size-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={(uploadMode === "schedule" && !scheduleAt) || isUploading}
+                    onClick={() => askUpload(clip.id)}
+                  >
+                    {isUploading ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin" />
+                        {uploadJob?.progress ? `Uploading (${uploadJob.progress}%)…` : "Uploading…"}
+                      </>
+                    ) : uploadMode === "schedule" ? (
+                      "Schedule upload"
+                    ) : (
+                      "Upload now"
+                    )}
+                  </Button>
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button size="sm" variant="outline" onClick={() => setEditingClip({ ...clip })}>
-                  <Pencil className="size-3.5" />
-                  Edit
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={
-                    (uploadMode === "schedule" && !scheduleAt) ||
-                    uploadingClipId === clip.id ||
-                    clip.uploads?.[0]?.status === "uploading"
-                  }
-                  onClick={() => askUpload(clip.id)}
-                >
-                  {uploadingClipId === clip.id || clip.uploads?.[0]?.status === "uploading"
-                    ? "Uploading…"
-                    : uploadMode === "schedule"
-                      ? "Schedule upload"
-                      : "Upload now"}
-                </Button>
-              </div>
-            </div>
-          ))}
+            )
+          })}
         </CardContent>
       </Card>
       <Card>
@@ -416,6 +430,7 @@ export function PublishingPage() {
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>Cancel</Button>
             <Button
               onClick={() => {
+                setConfirmOpen(false)
                 if (pendingClip) void upload(pendingClip, true)
               }}
             >

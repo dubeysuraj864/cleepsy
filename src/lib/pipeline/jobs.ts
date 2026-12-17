@@ -488,12 +488,14 @@ export async function runUpload(db: PrismaClient, job: Job, client: YoutubeClien
   if (plan.waitUntil && plan.waitUntil.getTime() > now.getTime() + 15_000) {
     return { deferred: true as const, runAt: plan.waitUntil }
   }
+  await updateJobProgress(db, job.id, 30, "Fetching Short from storage")
   const { local, store } = await storageContext(db)
   const filePath = await store.fetchToFile(clip.outputKey, local.cache)
   await stat(filePath)
   const fileHash = await sha256File(filePath)
   const key = clipIdempotencyKey(clip.id, fileHash)
   const fresh = await getSettings(db, clip.userId)
+  await updateJobProgress(db, job.id, 65, "Uploading to YouTube")
   const result = await performUpload(db, client, {
     userId: clip.userId,
     clipId: clip.id,

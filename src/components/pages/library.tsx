@@ -1,6 +1,6 @@
 "use client"
 
-import { ExternalLink } from "lucide-react"
+import { ExternalLink, Loader2 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
@@ -38,8 +38,17 @@ type ClipUpload = {
   status: string
   youtubeVideoId: string
   privacy: string
+  error: string
   scheduledAt: string | null
   publishAt: string | null
+}
+
+type ClipJob = {
+  id: string
+  type: string
+  status: string
+  progress: number
+  message: string
 }
 
 type Clip = {
@@ -58,6 +67,7 @@ type Clip = {
   error: string
   sourceTitle: string
   uploads?: ClipUpload[]
+  jobs?: ClipJob[]
 }
 
 const SCORE_LABELS: { key: keyof Scores; label: string }[] = [
@@ -75,6 +85,7 @@ export function LibraryPage() {
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [queuedUploadIds, setQueuedUploadIds] = useState<Record<string, boolean>>({})
   const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
   const dirtyIdsRef = useRef<Set<string>>(new Set())
 
@@ -96,6 +107,31 @@ export function LibraryPage() {
           }
         }),
       )
+      setQueuedUploadIds((prev) => {
+        const next = { ...prev }
+        let changed = false
+        for (const id of Object.keys(next)) {
+          const clip = body.clips.find((c) => c.id === id)
+          const latestUpload = clip?.uploads?.[0]
+          const hasUploadJob = clip?.jobs?.some((j) => j.type === "upload_youtube")
+          if (
+            !clip ||
+            clip.status === "published" ||
+            clip.status === "uploaded" ||
+            latestUpload?.status === "uploaded" ||
+            latestUpload?.status === "scheduled" ||
+            latestUpload?.status === "failed" ||
+            Boolean(latestUpload?.youtubeVideoId)
+          ) {
+            delete next[id]
+            changed = true
+          } else if (hasUploadJob || latestUpload?.status === "uploading") {
+            delete next[id]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
       setError("")
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load clips")
@@ -106,7 +142,7 @@ export function LibraryPage() {
 
   useEffect(() => {
     const kick = setTimeout(() => void load(), 0)
-    const timer = setInterval(() => void load(), 4000)
+    const timer = setInterval(() => void load(), 2500)
     return () => {
       clearTimeout(kick)
       clearInterval(timer)
@@ -161,7 +197,8 @@ export function LibraryPage() {
       }
       if (!response.ok) throw new Error(body.error || "Upload failed")
       setConfirmUploadClipId(null)
-      toast.success(body.created === false ? "Upload already queued" : "Upload queued")
+      setQueuedUploadIds((prev) => ({ ...prev, [clip.id]: true }))
+      toast.success(body.created === false ? "Upload already queued" : "Upload queued — uploading to YouTube…")
       await load()
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "Upload failed")
@@ -227,13 +264,22 @@ export function LibraryPage() {
       <div className="grid gap-5">
         {clips.map((clip) => {
           const latestUpload = clip.uploads?.[0]
+          const activeUploadJob = clip.jobs?.find((j) => j.type === "upload_youtube")
+          const activeRenderJob = clip.jobs?.find((j) => j.type === "render_clip")
           const isPublished =
             clip.status === "published" ||
             clip.status === "uploaded" ||
             latestUpload?.status === "uploaded" ||
             latestUpload?.status === "scheduled" ||
             Boolean(latestUpload?.youtubeVideoId)
-          const isUploading = !isPublished && (latestUpload?.status === "pending" || latestUpload?.status === "uploading")
+          const isUploading =
+            !isPublished &&
+            (latestUpload?.status === "pending" ||
+              latestUpload?.status === "uploading" ||
+              Boolean(activeUploadJob) ||
+              Boolean(queuedUploadIds[clip.id]))
+          const isRendering = !isPublished && (clip.status === "rendering" || Boolean(activeRenderJob))
+          const isLocked = isPublished || isUploading
           const isApproved = clip.status === "approved"
           return (
           <Card key={clip.id}>
@@ -259,30 +305,30 @@ export function LibraryPage() {
               <div className="space-y-3">
                 <Input
                   value={clip.title}
-                  disabled={isPublished}
+                  disabled={isLocked}
                   onChange={(event) => update(clip.id, { title: event.target.value })}
                 />
                 <Textarea
                   value={clip.description}
-                  disabled={isPublished}
+                  disabled={isLocked}
                   onChange={(event) => update(clip.id, { description: event.target.value })}
                 />
                 <Input
                   value={clip.hashtags.join(" ")}
-                  disabled={isPublished}
+                  disabled={isLocked}
                   onChange={(event) => update(clip.id, { hashtags: event.target.value.split(/\s+/).filter(Boolean) })}
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <LabelledNumber
                     label="Start (sec)"
                     value={clip.startSec}
-                    disabled={isPublished}
+                    disabled={isLocked}
                     onChange={(startSec) => update(clip.id, { startSec })}
                   />
                   <LabelledNumber
                     label="End (sec)"
                     value={clip.endSec}
-                    disabled={isPublished}
+                    disabled={isLocked}
                     onChange={(endSec) => update(clip.id, { endSec })}
                   />
                 </div>
@@ -303,6 +349,11 @@ export function LibraryPage() {
                   ))}
                 </div>
                 {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
+                {!isPublished && !isUploading && latestUpload?.status === "failed" && latestUpload.error ? (
+                  <p className="border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-[11px] text-destructive">
+                    Last upload failed: {latestUpload.error}
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {isPublished ? (
                     <>
@@ -321,19 +372,25 @@ export function LibraryPage() {
                         </a>
                       ) : null}
                     </>
+                  ) : isUploading ? (
+                    <span className="inline-flex h-8 items-center gap-2 border border-primary/40 bg-primary/10 px-3 font-mono text-[11px] font-semibold tracking-[0.06em] text-primary uppercase">
+                      <Loader2 className="size-3.5 animate-spin" />
+                      {activeUploadJob?.progress ? `Uploading (${activeUploadJob.progress}%)…` : "Uploading to YouTube…"}
+                    </span>
                   ) : (
                     <>
-                      <Button size="sm" disabled={busyId === clip.id} onClick={() => save(clip)}>Save</Button>
+                      <Button size="sm" disabled={busyId === clip.id || isRendering} onClick={() => save(clip)}>Save</Button>
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busyId === clip.id}
+                        disabled={busyId === clip.id || isRendering}
                         onClick={async () => {
                           setBusyId(clip.id)
                           try {
                             await save(clip)
                             await api(`/api/clips/${clip.id}/render`, { method: "POST" })
                             toast.success("Render queued")
+                            await load()
                           } catch (reason) {
                             toast.error(reason instanceof Error ? reason.message : "Regenerate failed")
                           } finally {
@@ -341,12 +398,12 @@ export function LibraryPage() {
                           }
                         }}
                       >
-                        Regenerate
+                        {isRendering ? "Rendering…" : "Regenerate"}
                       </Button>
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={!clip.outputKey || isApproved || isUploading || busyId === clip.id}
+                        disabled={!clip.outputKey || isApproved || isRendering || busyId === clip.id}
                         onClick={async () => {
                           setBusyId(clip.id)
                           try {
@@ -365,10 +422,17 @@ export function LibraryPage() {
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={!clip.outputKey || isUploading || busyId === clip.id}
+                        disabled={!clip.outputKey || isRendering || busyId === clip.id}
                         onClick={() => void uploadNow(clip, false)}
                       >
-                        {isUploading ? "Uploading…" : busyId === clip.id ? "Queuing…" : "Upload now"}
+                        {busyId === clip.id ? (
+                          <>
+                            <Loader2 className="size-3.5 animate-spin" />
+                            Uploading…
+                          </>
+                        ) : (
+                          "Upload now"
+                        )}
                       </Button>
                     </>
                   )}
@@ -411,6 +475,7 @@ export function LibraryPage() {
             <Button
               onClick={() => {
                 const clip = clips.find((c) => c.id === confirmUploadClipId)
+                setConfirmUploadClipId(null)
                 if (clip) void uploadNow(clip, true)
               }}
             >
