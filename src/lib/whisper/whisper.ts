@@ -179,6 +179,8 @@ export function resolveWhisperBinary(configured: string): string {
   const candidates = [
     path.join(process.cwd(), "vendor", "whisper.cpp", "build", "bin", "whisper-cli"),
     path.join(process.cwd(), "vendor", "whisper.cpp", "build", "bin", "main"),
+    "/opt/cleepsy/whisper/bin/whisper-cli",
+    "/usr/local/bin/whisper-cli",
     "/tmp/whisper.cpp/build/bin/whisper-cli",
     "/tmp/whisper.cpp/build/bin/main",
   ]
@@ -203,7 +205,11 @@ const MODEL_PREFERENCE = [
 
 export function resolveWhisperModel(configured: string): string {
   if (configured && existsSync(configured)) return configured
-  const dirs = [path.join(process.cwd(), "vendor", "whisper.cpp", "models"), "/tmp/whisper.cpp/models"]
+  const dirs = [
+    path.join(process.cwd(), "vendor", "whisper.cpp", "models"),
+    "/opt/cleepsy/whisper/models",
+    "/tmp/whisper.cpp/models",
+  ]
   for (const name of MODEL_PREFERENCE) {
     for (const dir of dirs) {
       const candidate = path.join(dir, name)
@@ -219,7 +225,11 @@ export function isEnglishOnlyModel(model: string): boolean {
 
 /** Silero VAD model next to the Whisper models, when downloaded. */
 export function resolveVadModel(model: string): string {
-  const dirs = [path.dirname(model || "."), path.join(process.cwd(), "vendor", "whisper.cpp", "models")]
+  const dirs = [
+    path.dirname(model || "."),
+    "/opt/cleepsy/whisper/models",
+    path.join(process.cwd(), "vendor", "whisper.cpp", "models"),
+  ]
   for (const dir of dirs) {
     for (const name of ["ggml-silero-v5.1.2.bin", "ggml-silero-v6.2.0.bin"]) {
       const candidate = path.join(dir, name)

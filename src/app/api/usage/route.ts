@@ -37,6 +37,8 @@ export async function GET(request: NextRequest) {
     const minutesUsed = allMinutes._sum.amount ?? 0
     return Response.json({
       ...usage,
+      workerMode: health.worker.mode,
+      workerState: health.worker.state,
       disk: { freeBytes: disk.freeBytes, warn: disk.warn, blocked: disk.blocked },
       youtube: {
         connected: Boolean(settings.youtubeChannelId),

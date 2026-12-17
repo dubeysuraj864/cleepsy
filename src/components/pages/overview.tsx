@@ -31,7 +31,14 @@ type Overview = {
   youtube: { connected: boolean; channelTitle: string }
   ai?: { provider: "claude" | "nvidia" | "ollama"; model: string; configured: boolean }
   tools: Tools | null
-  worker: { mode: "inline" | "external"; online: boolean; lastSeenAt: string | null; host: string | null }
+  worker: {
+    mode: "inline" | "external" | "sandbox"
+    online: boolean
+    lastSeenAt: string | null
+    host: string | null
+    state?: "online" | "standby" | "waking" | "offline"
+    stale?: boolean
+  }
 }
 
 type Tools = { ffmpeg: string | null; ytdlp: string | null; ai: string | null; whisperBinary: string | null; whisperModel: string | null }
@@ -269,7 +276,18 @@ function StatusLine({ data }: { data: Overview }) {
           {!data.ai.configured ? " (missing key)" : ""}
         </span>
       ) : null}
-      {data.worker.mode === "external" ? (
+      {data.worker.mode === "sandbox" ? (
+        <span className="flex items-center gap-2">
+          <StatusDot tone={data.worker.stale ? "bad" : data.worker.state === "waking" ? "live" : "ok"} />
+          {data.worker.online
+            ? `Cloud worker (${data.worker.host || "vercel-sandbox"})`
+            : data.worker.state === "waking"
+              ? "Cloud worker starting…"
+              : data.worker.stale
+                ? "Cloud worker offline"
+                : "Cloud worker ready"}
+        </span>
+      ) : data.worker.mode === "external" ? (
         <span className="flex items-center gap-2">
           <StatusDot tone={data.worker.online ? "ok" : "bad"} />
           Worker {data.worker.online ? data.worker.host || "online" : "offline"}
@@ -330,7 +348,9 @@ export function OverviewPage() {
 
   const review = data.counts.pendingApprovals
   const empty = data.counts.sources === 0 && data.activeJobs.length === 0
-  const workerDown = data.worker.mode === "external" && !data.worker.online
+  const workerDown =
+    (data.worker.mode === "external" && !data.worker.online) ||
+    (data.worker.mode === "sandbox" && Boolean(data.worker.stale))
 
   return (
     <div className="animate-rise space-y-10">

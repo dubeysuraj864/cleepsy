@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client"
 import { HttpError, isPermanentError } from "../http"
 import { log } from "../log"
 import { backoffMs, failureDisposition, recoveryAction } from "./policy"
+import { triggerWorkerWakeup } from "./wake"
 
 export type EnqueueInput = {
   type: string
@@ -50,6 +51,9 @@ export async function enqueueJob(db: PrismaClient, input: EnqueueInput) {
       message: "Queued",
     },
   })
+  if (!input.runAt || input.runAt.getTime() <= Date.now() + 60_000) {
+    triggerWorkerWakeup()
+  }
   return { job, created: true }
 }
 

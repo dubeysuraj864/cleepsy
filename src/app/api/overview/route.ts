@@ -5,6 +5,7 @@ import { youtubeConnection } from "@/lib/youtube/google"
 import { prisma } from "@/lib/db"
 import { getSettings, publicSettings } from "@/lib/settings/store"
 import { workerHealth } from "@/lib/queue/heartbeat"
+import { triggerWorkerWakeup } from "@/lib/queue/wake"
 import { serverAiSummary } from "@/lib/system/doctor"
 
 export async function GET(request: NextRequest) {
@@ -23,7 +24,10 @@ export async function GET(request: NextRequest) {
       }),
       prisma.clip.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 10, include: { sourceVideo: true } }),
     ])
-    const token = await youtubeConnection(prisma, user.id)
+    const [token, health] = await Promise.all([youtubeConnection(prisma, user.id), workerHealth(prisma)])
+    if (health.worker.mode === "sandbox" && (health.worker.state === "waking" || health.worker.state === "offline")) {
+      triggerWorkerWakeup()
+    }
     return Response.json({
       counts: { sources, clips, pendingApprovals, scheduled, published },
       activeJobs,
@@ -43,7 +47,7 @@ export async function GET(request: NextRequest) {
         channelId: settings.youtubeChannelId,
       },
       ai: serverAiSummary(settings.ollamaModel),
-      ...(await workerHealth(prisma)),
+      ...health,
       settings: publicSettings(settings),
       user,
     })

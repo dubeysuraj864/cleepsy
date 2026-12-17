@@ -11,7 +11,10 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
-  serverExternalPackages: ["@prisma/client", "prisma", "googleapis"],
+  serverExternalPackages: ["@prisma/client", "prisma", "googleapis", "@vercel/sandbox"],
+  outputFileTracingIncludes: {
+    "/api/**": ["./assets/**", "./prisma/schema.prisma"],
+  },
   turbopack: {
     rules: {
       "*.css": {

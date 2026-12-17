@@ -9,6 +9,8 @@ type Meter = { used: number; limit: number | null; remaining: number | null }
 type Usage = {
   plan: "free" | "pro" | "unlimited"
   billingEnabled: boolean
+  workerMode?: "inline" | "external" | "sandbox"
+  workerState?: "online" | "standby" | "waking" | "offline"
   subscription: { status?: string; periodEnd: string | null }
   videos?: Meter
   sourceMinutes: Meter
@@ -29,8 +31,11 @@ type Usage = {
 
 const PLAN_LABEL: Record<Usage["plan"], string> = { free: "Free", pro: "Pro", unlimited: "Unlimited" }
 
-function gb(bytes: number | null) {
-  if (bytes === null) return "Worker offline"
+function gb(bytes: number | null, workerMode?: string, workerState?: string) {
+  if (bytes === null) {
+    if (workerMode === "sandbox" && workerState !== "offline") return "Cloud standby"
+    return "Worker offline"
+  }
   return `${(bytes / 1024 ** 3).toFixed(1)} GB`
 }
 
@@ -178,7 +183,7 @@ export function UsageMenu() {
                   label="Disk free"
                   unit=""
                   meter={{ used: 0, limit: null, remaining: null }}
-                  value={gb(usage.disk.freeBytes)}
+                  value={gb(usage.disk.freeBytes, usage.workerMode, usage.workerState)}
                 />
               </div>
               {usage.disk.blocked ? (
