@@ -101,5 +101,46 @@ describe("sandbox worker mode and health", () => {
     )
     expect(stalled.worker).toMatchObject({ mode: "sandbox", online: false, state: "offline", stale: true })
     expect(stalled.tools).toBeNull()
+
+    // Preloaded AppSetting skips the extra appSetting.findUnique query
+    let queriedSettings = false
+    const preloadedServer = {
+      id: "default",
+      ollamaModel: "llama3.2:3b",
+      ollamaBaseUrl: "",
+      whisperModelPath: "",
+      whisperBinaryPath: "",
+      whisperThreads: 4,
+      ffmpegCrf: 23,
+      ffmpegPreset: "veryfast",
+      videoEncoder: "auto",
+      maxFfmpegConcurrency: 1,
+      storageDir: "",
+      deleteSourcesAfterSuccess: false,
+      diskWarnThresholdGb: 10,
+      googleClientId: "",
+      googleClientSecretEnc: "",
+      quotaUnitsUsed: 0,
+      quotaDay: "",
+      quotaLimit: 10000,
+      workerHeartbeatAt: new Date(now.getTime() - 20 * 60_000),
+      workerReportJson: baseReport,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const dbNoSettingsRead = {
+      appSetting: {
+        findUnique: async () => {
+          queriedSettings = true
+          return preloadedServer
+        },
+      },
+      job: {
+        findFirst: async () => null,
+      },
+    } as never
+    const reused = await workerHealth(dbNoSettingsRead, now, { server: preloadedServer })
+    expect(reused.worker).toMatchObject({ mode: "sandbox", state: "standby", stale: false })
+    expect(queriedSettings).toBe(false)
   })
 })

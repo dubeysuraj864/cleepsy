@@ -1,10 +1,11 @@
 "use client"
 
 import { CalendarClock, Check, Copy, Download, ExternalLink, Loader2, Pencil, Send } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { startAdaptivePoll } from "@/lib/client/poll"
 import { QUOTA_COSTS } from "@/lib/constants"
 import { formatStudioDescription, youtubeStudioUploadUrl } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
@@ -77,7 +78,9 @@ export function PublishingPage() {
   const [manualYoutubeUrl, setManualYoutubeUrl] = useState("")
   const [savingManual, setSavingManual] = useState(false)
 
-  async function load() {
+  const pollRef = useRef<ReturnType<typeof startAdaptivePoll> | null>(null)
+
+  async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
       const [next, library] = await Promise.all([
         api<Status>("/api/youtube/status"),
@@ -94,14 +97,26 @@ export function PublishingPage() {
         }),
       )
       setError("")
+      const active =
+        next.uploads.some((upload) => upload.status === "pending" || upload.status === "uploading") ||
+        library.clips.some((clip) => {
+          const latest = clip.uploads?.[0]
+          return (
+            Boolean(clip.jobs?.some((job) => job.status === "pending" || job.status === "running")) ||
+            latest?.status === "pending" ||
+            latest?.status === "uploading"
+          )
+        })
+      if (active) pollRef.current?.wake()
+      return { active, ok: true }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load publishing")
+      return { active: false, ok: false }
     }
   }
 
   useEffect(() => {
     const kick = setTimeout(() => {
-      void load()
       // Result of the YouTube connect round trip; shown once, then removed from the address.
       const url = new URL(window.location.href)
       const failed = url.searchParams.get("youtube_error")
@@ -113,10 +128,16 @@ export function PublishingPage() {
         window.history.replaceState(null, "", url.pathname + url.search)
       }
     }, 0)
-    const timer = setInterval(() => void load(), 3000)
+    const poll = startAdaptivePoll(() => load(), {
+      activeMs: 4_000,
+      idleMs: 30_000,
+      maxBackoffMs: 60_000,
+    })
+    pollRef.current = poll
     return () => {
       clearTimeout(kick)
-      clearInterval(timer)
+      pollRef.current = null
+      poll.stop()
     }
   }, [])
 
