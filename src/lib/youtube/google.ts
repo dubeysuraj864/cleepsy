@@ -9,8 +9,9 @@ import { getServerSettings } from "../settings/store"
 import type { InsertVideoInput, YoutubeClient } from "./service"
 
 export function redirectUri() {
-  if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI
-  const base = (process.env.APP_URL || `http://127.0.0.1:${process.env.APP_PORT || 43123}`).replace(/\/$/, "")
+  const explicit = process.env.GOOGLE_REDIRECT_URI?.trim()
+  if (explicit) return explicit
+  const base = (process.env.APP_URL?.trim() || `http://127.0.0.1:${process.env.APP_PORT || 43123}`).replace(/\/$/, "")
   return `${base}/api/youtube/callback`
 }
 
@@ -30,17 +31,29 @@ export function driveConnection(db: PrismaClient, userId: string) {
   return db.platformConnection.findUnique({ where: connectionKey(userId, GOOGLE_DRIVE) })
 }
 
+export class MissingGoogleCredentialsError extends Error {
+  constructor(message = "Add your Google OAuth client id and secret in Settings or .env.local.") {
+    super(message)
+    this.name = "MissingGoogleCredentialsError"
+  }
+}
+
 export async function googleCredentials(db: PrismaClient) {
+  const envClientId = process.env.GOOGLE_CLIENT_ID?.trim() || ""
+  const envClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || ""
+  if (envClientId && envClientSecret) {
+    return { clientId: envClientId, clientSecret: envClientSecret }
+  }
   const settings = await getServerSettings(db)
-  const clientId = process.env.GOOGLE_CLIENT_ID || settings.googleClientId
-  let clientSecret = process.env.GOOGLE_CLIENT_SECRET || ""
+  const clientId = envClientId || settings.googleClientId.trim()
+  let clientSecret = envClientSecret
   if (!clientSecret && settings.googleClientSecretEnc) {
-    clientSecret = decryptString(settings.googleClientSecretEnc, requireEncryptionKey())
+    clientSecret = decryptString(settings.googleClientSecretEnc, requireEncryptionKey()).trim()
   }
   if (!clientId || !clientSecret) {
-    throw new Error("Add your Google OAuth client id and secret in Settings or .env.local.")
+    throw new MissingGoogleCredentialsError()
   }
-  return { clientId, clientSecret, settings }
+  return { clientId, clientSecret }
 }
 
 export function oauthClient(clientId: string, clientSecret: string) {

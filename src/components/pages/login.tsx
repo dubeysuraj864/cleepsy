@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 
 const ERRORS: Record<string, string> = {
   "google-not-configured": "Google sign-in isn't set up on this server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
+  "google-unavailable": "Google sign-in couldn't start due to a server error. Check server logs and try again.",
   "google-cancelled": "Sign-in was cancelled.",
   "state-mismatch": "That sign-in link expired. Try again.",
   "no-code": "Google didn't finish the sign-in. Try again.",
