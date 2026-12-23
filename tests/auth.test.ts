@@ -159,6 +159,49 @@ describe("Google sign-in", () => {
 
   it("builds the redirect URI from APP_URL", () => {
     expect(signInRedirectUri({ APP_URL: "https://cleepsy.app/" } as unknown as NodeJS.ProcessEnv)).toBe("https://cleepsy.app/api/auth/google/callback")
+    expect(signInRedirectUri({ APP_URL: "  https://cleepsy.app/ \n" } as unknown as NodeJS.ProcessEnv)).toBe("https://cleepsy.app/api/auth/google/callback")
+  })
+
+  it("uses trimmed env Google credentials without touching the database", async () => {
+    const { googleCredentials, MissingGoogleCredentialsError } = await import("../src/lib/youtube/google")
+    const prevId = process.env.GOOGLE_CLIENT_ID
+    const prevSecret = process.env.GOOGLE_CLIENT_SECRET
+    let dbTouched = false
+    const failingDb = {
+      appSetting: {
+        findUnique: async () => {
+          dbTouched = true
+          throw new Error("DB down")
+        },
+      },
+    } as unknown as import("@prisma/client").PrismaClient
+    try {
+      process.env.GOOGLE_CLIENT_ID = "  client-id.apps.googleusercontent.com\n"
+      process.env.GOOGLE_CLIENT_SECRET = "  client-secret  "
+      const creds = await googleCredentials(failingDb)
+      expect(creds).toEqual({
+        clientId: "client-id.apps.googleusercontent.com",
+        clientSecret: "client-secret",
+      })
+      expect(dbTouched).toBe(false)
+
+      delete process.env.GOOGLE_CLIENT_ID
+      delete process.env.GOOGLE_CLIENT_SECRET
+      await expect(googleCredentials(failingDb)).rejects.toThrow("DB down")
+      await expect(googleCredentials(failingDb)).rejects.not.toBeInstanceOf(MissingGoogleCredentialsError)
+
+      const emptyDb = {
+        appSetting: {
+          findUnique: async () => ({ id: "default", googleClientId: "", googleClientSecretEnc: "" }),
+        },
+      } as unknown as import("@prisma/client").PrismaClient
+      await expect(googleCredentials(emptyDb)).rejects.toBeInstanceOf(MissingGoogleCredentialsError)
+    } finally {
+      if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID
+      else process.env.GOOGLE_CLIENT_ID = prevId
+      if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET
+      else process.env.GOOGLE_CLIENT_SECRET = prevSecret
+    }
   })
 
   it("never enables dev login in production", () => {

@@ -11,7 +11,7 @@ const SIGNIN_SCOPES = ["openid", "email", "profile"]
 const STATE_MAX_AGE_MS = 10 * 60 * 1000
 
 export function appUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.APP_URL || `http://127.0.0.1:${env.APP_PORT || 43123}`).replace(/\/$/, "")
+  return (env.APP_URL?.trim() || `http://127.0.0.1:${env.APP_PORT || 43123}`).replace(/\/$/, "")
 }
 
 export function signInRedirectUri(env: NodeJS.ProcessEnv = process.env): string {

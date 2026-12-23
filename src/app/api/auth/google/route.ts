@@ -5,6 +5,8 @@ import { appUrl, createSignInState, googleSignInUrl, SIGNIN_STATE_COOKIE } from 
 import { isHttps } from "@/lib/auth/gate"
 import { prisma } from "@/lib/db"
 import { HttpError } from "@/lib/http"
+import { log } from "@/lib/log"
+import { MissingGoogleCredentialsError } from "@/lib/youtube/google"
 
 /** Starts "Continue with Google": redirects to Google's account chooser. */
 export async function GET(request: NextRequest) {
@@ -15,8 +17,12 @@ export async function GET(request: NextRequest) {
     let url: string
     try {
       url = await googleSignInUrl(prisma, state)
-    } catch {
-      return Response.redirect(`${appUrl()}/login?error=google-not-configured`, 303)
+    } catch (error) {
+      log("warn", "google sign-in failed to start", {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      const code = error instanceof MissingGoogleCredentialsError ? "google-not-configured" : "google-unavailable"
+      return Response.redirect(`${appUrl()}/login?error=${code}`, 303)
     }
     const secure = isHttps(request.headers, request.nextUrl.protocol) ? "; Secure" : ""
     return new Response(null, {
