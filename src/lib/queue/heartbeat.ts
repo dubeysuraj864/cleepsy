@@ -1,6 +1,6 @@
 import { hostname } from "node:os"
 
-import type { PrismaClient } from "@prisma/client"
+import type { AppSetting, PrismaClient } from "@prisma/client"
 
 import { getServerSettings } from "../settings/store"
 import { storageContext } from "../storage/context"
@@ -53,9 +53,9 @@ export async function recordHeartbeat(db: PrismaClient, now = new Date()) {
  * Tools and disk as seen by the machine that does the work. Inline, that is
  * this process. External, it is the worker's last heartbeat; null until one arrives.
  */
-export async function workerHealth(db: PrismaClient, now = new Date()) {
+export async function workerHealth(db: PrismaClient, now = new Date(), preloaded?: { server?: AppSetting }) {
   const mode = workerMode()
-  const server = await getServerSettings(db)
+  const server = preloaded?.server ?? (await getServerSettings(db))
   const lastSeenAt = server.workerHeartbeatAt
   const online = Boolean(lastSeenAt && now.getTime() - lastSeenAt.getTime() < HEARTBEAT_STALE_MS)
   if (mode === "inline") {

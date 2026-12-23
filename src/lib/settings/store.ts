@@ -1,4 +1,4 @@
-import type { AppSetting, PrismaClient, UserSetting } from "@prisma/client"
+import type { AppSetting, PlatformConnection, PrismaClient, UserSetting } from "@prisma/client"
 
 import { encryptString } from "../crypto/secret"
 import { HttpError, PermanentError } from "../http"
@@ -53,6 +53,22 @@ export async function getUserSettings(db: PrismaClient, userId: string): Promise
   }
 }
 
+/** Merges already-loaded server settings, user preferences, and YouTube connection. */
+export function composeSettings(
+  server: AppSetting,
+  userId: string,
+  prefs: UserSetting,
+  youtube: PlatformConnection | null,
+): Settings {
+  return {
+    ...server,
+    ...prefsOf(prefs),
+    userId,
+    youtubeChannelId: youtube?.accountId || "",
+    youtubeChannelTitle: youtube?.accountName || "",
+  }
+}
+
 /**
  * Server config merged with one user's preferences and YouTube channel.
  * Without a user (server jobs) the preferences are the schema defaults.
@@ -67,13 +83,7 @@ export async function getSettings(db: PrismaClient, userId: string | null = null
     getUserSettings(db, userId),
     db.platformConnection.findUnique({ where: { userId_platform: { userId, platform: "youtube" } } }),
   ])
-  return {
-    ...server,
-    ...prefsOf(prefs),
-    userId,
-    youtubeChannelId: youtube?.accountId || "",
-    youtubeChannelTitle: youtube?.accountName || "",
-  }
+  return composeSettings(server, userId, prefs, youtube)
 }
 
 function prefsOf(row: UserSetting): UserPrefs {

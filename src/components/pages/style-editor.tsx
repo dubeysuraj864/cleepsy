@@ -16,6 +16,7 @@ import { PageSkeleton } from "@/components/ui/page"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { CREATOR_STYLE_PRESETS } from "@/lib/styles/presets"
+import { startAdaptivePoll } from "@/lib/client/poll"
 import type { Corner, StyleProfile } from "@/lib/styles/profile"
 
 const ACCEPT: Record<AssetKind, string> = {
@@ -144,18 +145,24 @@ export function StyleEditorPage() {
   // While analysis runs, check back until it finishes.
   useEffect(() => {
     if (style?.status !== "analyzing") return
-    const timer = setInterval(() => {
-      api<{ style: StyleView }>(`/api/styles/${id}`)
-        .then((body) => {
+    const poll = startAdaptivePoll(
+      async () => {
+        try {
+          const body = await api<{ style: StyleView }>(`/api/styles/${id}`)
           if (body.style.status !== "analyzing") {
             apply(body.style)
             if (body.style.status === "ready") toast.success("Style analyzed")
             if (body.style.status === "failed") toast.error(body.style.error || "Analysis failed")
+            return { active: false, ok: true }
           }
-        })
-        .catch(() => undefined)
-    }, 2500)
-    return () => clearInterval(timer)
+          return { active: true, ok: true }
+        } catch {
+          return { active: true, ok: false }
+        }
+      },
+      { activeMs: 4_000, idleMs: 4_000, maxBackoffMs: 30_000, immediate: false },
+    )
+    return () => poll.stop()
   }, [style?.status, id, apply])
 
   function update(change: (current: StyleProfile) => StyleProfile) {

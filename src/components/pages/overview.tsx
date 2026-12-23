@@ -8,6 +8,7 @@ import { toast } from "sonner"
 
 import { api, formatClock } from "@/components/format"
 import { ImportForm } from "@/components/import-form"
+import { startAdaptivePoll } from "@/lib/client/poll"
 import { buttonVariants } from "@/components/ui/button"
 import { Notice, PageHeader, Section, Skeleton, StatusDot } from "@/components/ui/page"
 
@@ -304,23 +305,28 @@ export function OverviewPage() {
 
   useEffect(() => {
     let stop = false
-    const load = () => {
-      api<Overview>("/api/overview")
-        .then((next) => {
+    const poll = startAdaptivePoll(
+      async () => {
+        try {
+          const next = await api<Overview>("/api/overview")
           if (!stop) {
             setData(next)
             setError("")
           }
-        })
-        .catch((reason: Error) => {
-          if (!stop) setError(reason.message)
-        })
-    }
-    load()
-    const timer = setInterval(load, 2500)
+          return {
+            active: next.activeJobs.length > 0 || next.worker.state === "waking",
+            ok: true,
+          }
+        } catch (reason) {
+          if (!stop) setError(reason instanceof Error ? reason.message : "Could not load the overview")
+          return { active: false, ok: false }
+        }
+      },
+      { activeMs: 4_000, idleMs: 30_000, maxBackoffMs: 60_000 },
+    )
     return () => {
       stop = true
-      clearInterval(timer)
+      poll.stop()
     }
   }, [tick])
 

@@ -12,7 +12,7 @@ const SANDBOX_NAME = process.env.VERCEL_SANDBOX_NAME?.trim() || "cleepsy-worker"
 const WORKER_DIR = "/vercel/sandbox/worker"
 const LOCK_FILE = "/tmp/cleepsy-worker.lock"
 const SANDBOX_TIMEOUT_MS = 45 * 60 * 1000
-const WAKE_COOLDOWN_MS = 4_000
+const WAKE_COOLDOWN_MS = 30_000
 
 const BOOTSTRAP_TOOLS_SCRIPT = `
 set -e

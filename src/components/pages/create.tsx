@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { startAdaptivePoll } from "@/lib/client/poll"
 import { uploadSourceVideo } from "@/lib/client/upload-video"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -62,24 +63,34 @@ export function CreatePage() {
     // A finished download hands over to processing, so keep watching the video until that starts.
     const handingOver = job?.type === "import_youtube" && job.status === "succeeded"
     if (!job || job.id === "uploading" || (!ACTIVE.has(job.status) && !handingOver)) return
-    const timer = setInterval(() => {
-      api<{ job: Job }>(`/api/jobs/${job.id}`)
-        .then((body) => setJob(body.job))
-        .catch((error: Error) => toast.error(error.message))
-      if (videoId) {
-        api<{ video: { title: string; clips: unknown[]; jobs: Job[] } }>(`/api/videos/${videoId}`)
-          .then((body) => {
+    const poll = startAdaptivePoll(
+      async () => {
+        let ok = true
+        try {
+          const body = await api<{ job: Job }>(`/api/jobs/${job.id}`)
+          setJob(body.job)
+        } catch (error) {
+          ok = false
+          toast.error(error instanceof Error ? error.message : "Could not check job status")
+        }
+        if (videoId) {
+          try {
+            const body = await api<{ video: { title: string; clips: unknown[]; jobs: Job[] } }>(`/api/videos/${videoId}`)
             setClips(body.video.clips.length)
             setTitle(body.video.title)
             const active = body.video.jobs.find((item) => ACTIVE.has(item.status))
             const processed = body.video.jobs.find((item) => item.type === "process_video")
             if (active && active.id !== job.id) setJob(active)
             else if (!active && handingOver && processed) setJob(processed)
-          })
-          .catch(() => undefined)
-      }
-    }, 1500)
-    return () => clearInterval(timer)
+          } catch {
+            ok = false
+          }
+        }
+        return { active: true, ok }
+      },
+      { activeMs: 3_000, idleMs: 3_000, maxBackoffMs: 30_000, immediate: false },
+    )
+    return () => poll.stop()
   }, [job, videoId])
 
   async function importUrl() {

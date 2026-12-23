@@ -145,7 +145,7 @@ export function startWorker() {
           log("error", "worker tick failed", { message: String(error) })
           await resetOnConnectionError(error)
         })
-      }, 1000),
+      }, 3_000),
     )
     const scheduled = cron.schedule(
       "* * * * *",
@@ -230,7 +230,7 @@ export async function drainWorker(opts?: { idleGraceMs?: number }) {
       const deadline = Date.now() + idleGraceMs
       let foundMore = false
       while (!stopping && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        await new Promise((resolve) => setTimeout(resolve, 3_000))
         const pendingNow = await prisma.job
           .count({ where: { status: { in: ["pending", "running"] }, nextRunAt: { lte: new Date() } } })
           .catch(() => 0)

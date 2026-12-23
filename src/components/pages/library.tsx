@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { ApiError, api, formatClock } from "@/components/format"
 import { UpgradePanel } from "@/components/upgrade-panel"
+import { startAdaptivePoll } from "@/lib/client/poll"
 import { formatStudioDescription } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -92,7 +93,9 @@ export function LibraryPage() {
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const dirtyIdsRef = useRef<Set<string>>(new Set())
 
-  async function load() {
+  const pollRef = useRef<ReturnType<typeof startAdaptivePoll> | null>(null)
+
+  async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
       const body = await api<{ clips: Clip[] }>("/api/clips")
       setClips((previous) =>
@@ -136,19 +139,35 @@ export function LibraryPage() {
         return changed ? next : prev
       })
       setError("")
+      const active = body.clips.some((clip) => {
+        const latestUpload = clip.uploads?.[0]
+        return (
+          clip.status === "rendering" ||
+          Boolean(clip.jobs?.some((job) => job.status === "pending" || job.status === "running")) ||
+          latestUpload?.status === "pending" ||
+          latestUpload?.status === "uploading"
+        )
+      })
+      if (active) pollRef.current?.wake()
+      return { active, ok: true }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not load clips")
+      return { active: false, ok: false }
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    const kick = setTimeout(() => void load(), 0)
-    const timer = setInterval(() => void load(), 2500)
+    const poll = startAdaptivePoll(() => load(), {
+      activeMs: 4_000,
+      idleMs: 30_000,
+      maxBackoffMs: 60_000,
+    })
+    pollRef.current = poll
     return () => {
-      clearTimeout(kick)
-      clearInterval(timer)
+      pollRef.current = null
+      poll.stop()
     }
   }, [])
 
