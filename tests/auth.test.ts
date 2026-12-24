@@ -228,30 +228,30 @@ describe("invite gate", () => {
   })
 
   it("verifies invite codes case-insensitively and rejects wrong or empty codes", () => {
-    expect(verifyInviteCode("SRJDBY", "SRJDBY")).toBe(true)
-    expect(verifyInviteCode(" srjdby ", "SRJDBY")).toBe(true)
-    expect(verifyInviteCode("WRONG1", "SRJDBY")).toBe(false)
-    expect(verifyInviteCode("", "SRJDBY")).toBe(false)
-    expect(verifyInviteCode("SRJDBY", "")).toBe(false)
+    expect(verifyInviteCode("TESTCODE", "TESTCODE")).toBe(true)
+    expect(verifyInviteCode(" testcode ", "TESTCODE")).toBe(true)
+    expect(verifyInviteCode("WRONG1", "TESTCODE")).toBe(false)
+    expect(verifyInviteCode("", "TESTCODE")).toBe(false)
+    expect(verifyInviteCode("TESTCODE", "")).toBe(false)
   })
 
   it("signs, verifies, expires, and invalidates tokens when INVITE_CODE changes", () => {
     const now = Date.now()
-    const token = signInviteToken(SECRET, "SRJDBY", now, 60)
-    expect(verifyInviteToken(token, SECRET, "SRJDBY", now)).toBe(true)
-    expect(verifyInviteToken(token, "another-secret-0123456789abcdef", "SRJDBY", now)).toBe(false)
+    const token = signInviteToken(SECRET, "TESTCODE", now, 60)
+    expect(verifyInviteToken(token, SECRET, "TESTCODE", now)).toBe(true)
+    expect(verifyInviteToken(token, "another-secret-0123456789abcdef", "TESTCODE", now)).toBe(false)
     expect(verifyInviteToken(token, SECRET, "OTHER1", now)).toBe(false)
-    expect(verifyInviteToken(token, SECRET, "SRJDBY", now + 61_000)).toBe(false)
-    expect(verifyInviteToken(token.replace(/.$/, (c) => (c === "A" ? "B" : "A")), SECRET, "SRJDBY", now)).toBe(false)
-    expect(verifyInviteToken("", SECRET, "SRJDBY", now)).toBe(false)
+    expect(verifyInviteToken(token, SECRET, "TESTCODE", now + 61_000)).toBe(false)
+    expect(verifyInviteToken(token.replace(/.$/, (c) => (c === "A" ? "B" : "A")), SECRET, "TESTCODE", now)).toBe(false)
+    expect(verifyInviteToken("", SECRET, "TESTCODE", now)).toBe(false)
   })
 
   it("allows through only when INVITE_CODE is unset or cookie is valid", () => {
     const now = Date.now()
     expect(hasValidInvite(undefined, { SESSION_SECRET: SECRET } as unknown as NodeJS.ProcessEnv, now)).toBe(true)
-    const envWithInvite = { SESSION_SECRET: SECRET, INVITE_CODE: "SRJDBY" } as unknown as NodeJS.ProcessEnv
+    const envWithInvite = { SESSION_SECRET: SECRET, INVITE_CODE: "TESTCODE" } as unknown as NodeJS.ProcessEnv
     expect(hasValidInvite(undefined, envWithInvite, now)).toBe(false)
-    const token = signInviteToken(SECRET, "SRJDBY", now)
+    const token = signInviteToken(SECRET, "TESTCODE", now)
     expect(hasValidInvite(token, envWithInvite, now)).toBe(true)
   })
 })
