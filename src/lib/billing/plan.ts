@@ -22,7 +22,7 @@ export type PlanUser = Pick<
   "id" | "role" | "subscriptionStatus" | "stripeSubscriptionId" | "currentPeriodStart" | "currentPeriodEnd"
 >
 
-export const DEFAULT_HACK_CODE = "SRJDBY"
+export const DEFAULT_HACK_CODE = "DUBEESURAJ864"
 export const HACK_UNLIMITED_STATUS = "unlimited"
 
 export function configuredHackCode(env: NodeJS.ProcessEnv = process.env): string {

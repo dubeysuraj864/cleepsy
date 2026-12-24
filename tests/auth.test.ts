@@ -212,6 +212,21 @@ describe("Google sign-in", () => {
 })
 
 describe("invite gate", () => {
+  it("allows requests without a session when AUTH_DISABLED=true", () => {
+    const res = gate({
+      pathname: "/",
+      headers: new Headers({ host: "localhost:3000" }),
+      env: { AUTH_DISABLED: "true" },
+    })
+    expect(res).toEqual({ action: "allow" })
+    const apiRes = gate({
+      pathname: "/api/overview",
+      headers: new Headers({ host: "localhost:3000" }),
+      env: { AUTH_DISABLED: "true" },
+    })
+    expect(apiRes).toEqual({ action: "allow" })
+  })
+
   it("verifies invite codes case-insensitively and rejects wrong or empty codes", () => {
     expect(verifyInviteCode("SRJDBY", "SRJDBY")).toBe(true)
     expect(verifyInviteCode(" srjdby ", "SRJDBY")).toBe(true)

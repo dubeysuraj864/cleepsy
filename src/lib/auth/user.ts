@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server"
 import { withApi } from "../api"
 import { prisma } from "../db"
 import { HttpError } from "../http"
+import { authDisabled } from "./gate"
 import { SESSION_COOKIE, verifySession } from "./session"
 
 export type SessionUser = Pick<User, "id" | "email" | "name" | "image" | "role">
@@ -25,14 +26,35 @@ export function requireAdmin(user: Pick<User, "role">) {
   if (!isAdmin(user)) throw new HttpError(403, "Only an admin can change server settings.")
 }
 
-/** The user behind the request's session cookie, or null. */
+async function localDefaultUser(db: PrismaClient): Promise<SessionUser> {
+  const select = { id: true, email: true, name: true, image: true, role: true } as const
+  const preferredEmail = process.env.LOCAL_USER_EMAIL?.trim().toLowerCase()
+  const existing =
+    (preferredEmail ? await db.user.findUnique({ where: { email: preferredEmail }, select }) : null) ??
+    (await db.user.findFirst({ where: { role: "admin" }, orderBy: { createdAt: "asc" }, select })) ??
+    (await db.user.findFirst({ where: { videos: { some: {} } }, orderBy: { createdAt: "asc" }, select })) ??
+    (await db.user.findFirst({ orderBy: { createdAt: "asc" }, select }))
+  if (existing) return { ...existing, role: "admin" }
+  const created = await db.user.create({
+    data: { email: preferredEmail || "local@cleepsy.local", name: "Local User", role: "admin", lastLoginAt: new Date() },
+    select,
+  })
+  await db.userSetting.upsert({ where: { userId: created.id }, create: { userId: created.id }, update: {} })
+  return created
+}
+
+/** The user behind the request's session cookie, or the local user when AUTH_DISABLED=true. */
 export async function sessionUser(request: NextRequest, db: PrismaClient = prisma): Promise<SessionUser | null> {
   const session = verifySession(request.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET || "")
-  if (!session) return null
-  return db.user.findUnique({
-    where: { id: session.userId },
-    select: { id: true, email: true, name: true, image: true, role: true },
-  })
+  if (session) {
+    const user = await db.user.findUnique({
+      where: { id: session.userId },
+      select: { id: true, email: true, name: true, image: true, role: true },
+    })
+    if (user) return user
+  }
+  if (authDisabled()) return localDefaultUser(db)
+  return null
 }
 
 /** withApi, plus a signed-in user. Responds 401 when there is none (or it was deleted). */
