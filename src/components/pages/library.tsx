@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { ApiError, api, formatClock } from "@/components/format"
 import { UpgradePanel } from "@/components/upgrade-panel"
 import { startAdaptivePoll } from "@/lib/client/poll"
+import { localClipMediaUrl } from "@/lib/client/media-url"
 import { formatStudioDescription } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -317,7 +318,21 @@ export function LibraryPage() {
             <CardContent className="grid gap-5 lg:grid-cols-[260px_1fr]">
               <div className="border border-border bg-black p-1">
                 {clip.outputKey ? (
-                  <video className="aspect-[9/16] w-full bg-black" controls playsInline src={`/api/media/clips/${clip.id}`} />
+                  <video
+                    className="aspect-[9/16] w-full bg-black"
+                    controls
+                    playsInline
+                    src={`/api/media/clips/${clip.id}`}
+                    onError={(event) => {
+                      const el = event.currentTarget
+                      if (el.dataset.localFallback === "1") return
+                      const fallback = localClipMediaUrl(clip.id)
+                      if (!fallback) return
+                      el.dataset.localFallback = "1"
+                      el.src = fallback
+                      el.load()
+                    }}
+                  />
                 ) : (
                   <div className="flex aspect-[9/16] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
                     {clip.status === "failed" ? clip.error || "Render failed" : "Render in progress or not started"}

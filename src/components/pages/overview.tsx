@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { api, formatClock } from "@/components/format"
 import { ImportForm } from "@/components/import-form"
 import { startAdaptivePoll } from "@/lib/client/poll"
+import { localClipMediaUrl } from "@/lib/client/media-url"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Notice, PageHeader, Section, Skeleton, StatusDot } from "@/components/ui/page"
 
@@ -220,6 +221,15 @@ function ClipTile({ clip }: { clip: RecentClip }) {
             loop
             playsInline
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={(event) => {
+              const el = event.currentTarget
+              if (el.dataset.localFallback === "1") return
+              const fallback = localClipMediaUrl(clip.id, "#t=1")
+              if (!fallback) return
+              el.dataset.localFallback = "1"
+              el.src = fallback
+              el.load()
+            }}
           />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-3 text-center">
