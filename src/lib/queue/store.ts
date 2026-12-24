@@ -4,6 +4,7 @@ import type { PrismaClient } from "@prisma/client"
 
 import { HttpError, isPermanentError } from "../http"
 import { log } from "../log"
+import { refundUsage } from "../billing/plan"
 import { backoffMs, failureDisposition, recoveryAction } from "./policy"
 import { triggerWorkerWakeup } from "./wake"
 
@@ -93,10 +94,45 @@ export async function completeJob(db: PrismaClient, id: string, result?: unknown
 }
 
 export async function updateJobProgress(db: PrismaClient, id: string, progress: number, message: string) {
-  await db.job.update({
-    where: { id },
+  await db.job.updateMany({
+    where: { id, status: "running" },
     data: { progress: Math.max(0, Math.min(100, Math.round(progress))), message: message.slice(0, 240) },
   })
+}
+
+/** Force-stops a queued or running job owned by userId, clears locks, marks its target failed, and refunds usage. */
+export async function forceStopJob(db: PrismaClient, userId: string, jobId: string) {
+  const job = await db.job.findFirst({ where: { id: jobId, userId } })
+  if (!job) throw new HttpError(404, "Job not found.")
+  if (job.status !== "pending" && job.status !== "running") {
+    return { job, stopped: false }
+  }
+  const updated = await db.job.update({
+    where: { id: job.id },
+    data: {
+      status: "failed",
+      lockedAt: null,
+      lockToken: "",
+      message: "Stopped by user",
+      error: "Force-stopped by user.",
+    },
+  })
+  if (job.sourceVideoId && (job.type === "import_youtube" || job.type === "process_video")) {
+    await db.sourceVideo.updateMany({
+      where: { id: job.sourceVideoId, userId, status: { not: "ready" } },
+      data: { status: "failed", error: "Force-stopped by user." },
+    })
+    await refundUsage(db, { sourceVideoId: job.sourceVideoId })
+  }
+  if (job.clipId && job.type === "render_clip") {
+    await db.clip.updateMany({
+      where: { id: job.clipId, userId, status: { notIn: ["published", "uploaded"] } },
+      data: { status: "failed", error: "Force-stopped by user." },
+    })
+    await refundUsage(db, { clipId: job.clipId })
+  }
+  log("info", "job force-stopped by user", { id: job.id, type: job.type, userId })
+  return { job: updated, stopped: true }
 }
 
 export async function failJob(db: PrismaClient, id: string, error: unknown, now = new Date()) {

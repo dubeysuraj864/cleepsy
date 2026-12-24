@@ -3,13 +3,13 @@
 import Image from "next/image"
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { ArrowRight, Clapperboard } from "lucide-react"
+import { ArrowRight, Clapperboard, Square } from "lucide-react"
 import { toast } from "sonner"
 
 import { api, formatClock } from "@/components/format"
 import { ImportForm } from "@/components/import-form"
 import { startAdaptivePoll } from "@/lib/client/poll"
-import { buttonVariants } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Notice, PageHeader, Section, Skeleton, StatusDot } from "@/components/ui/page"
 
 type RecentClip = {
@@ -302,6 +302,20 @@ export function OverviewPage() {
   const [data, setData] = useState<Overview | null>(null)
   const [error, setError] = useState("")
   const [tick, setTick] = useState(0)
+  const [stoppingJobId, setStoppingJobId] = useState<string | null>(null)
+
+  const forceStop = async (jobId: string) => {
+    setStoppingJobId(jobId)
+    try {
+      await api(`/api/jobs/${jobId}/cancel`, { method: "POST" })
+      toast.success("Job stopped.")
+      setTick((value) => value + 1)
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Could not stop the job.")
+    } finally {
+      setStoppingJobId((current) => (current === jobId ? null : current))
+    }
+  }
 
   useEffect(() => {
     let stop = false
@@ -430,7 +444,7 @@ export function OverviewPage() {
                 {data.activeJobs.map((job) => {
                   const running = job.status === "running"
                   return (
-                    <li key={job.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_14rem] sm:items-center">
+                    <li key={job.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_14rem_auto] sm:items-center">
                       <div className="min-w-0">
                         <p className="flex items-center gap-2 text-sm font-medium">
                           <StatusDot tone={running ? "live" : "muted"} />
@@ -449,6 +463,17 @@ export function OverviewPage() {
                         </div>
                         <span className="w-9 text-right font-mono text-xs text-muted-foreground tabular-nums">{running ? `${job.progress}%` : "–"}</span>
                       </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={stoppingJobId === job.id}
+                        onClick={() => void forceStop(job.id)}
+                        className="justify-self-start border-destructive/40 text-destructive hover:bg-destructive hover:text-white sm:justify-self-end"
+                      >
+                        <Square className="size-3 fill-current" />
+                        {stoppingJobId === job.id ? "Stopping…" : "Force stop"}
+                      </Button>
                     </li>
                   )
                 })}
