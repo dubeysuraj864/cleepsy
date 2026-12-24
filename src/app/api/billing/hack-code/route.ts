@@ -9,7 +9,7 @@ import { HttpError, readJson } from "@/lib/http"
 const globalLimiter = globalThis as unknown as { cleepsyHackLimiter?: ReturnType<typeof createRateLimiter> }
 const limiter = () => (globalLimiter.cleepsyHackLimiter ??= createRateLimiter(5, 60_000))
 
-/** Redeems a hack code (e.g. dubeesuraj864) to grant unlimited access to the signed-in account. */
+/** Redeems a hack code (e.g. DUBEYSURAJ864) to grant unlimited access to the signed-in account. */
 export async function POST(request: NextRequest) {
   return withUser(request, async (user) => {
     const wait = limiter().hit(`hack:${user.id}`)
