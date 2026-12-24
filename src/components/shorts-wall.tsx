@@ -1,6 +1,7 @@
 "use client"
 
 import Image from "next/image"
+import { Heart, MessageCircle, Play, Send } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 type Tile = {
@@ -126,18 +127,39 @@ const COLUMN_OFFSETS = [
   "mt-9",
 ] as const
 
-// Every box uses a strict vertical ratio (height > width) varied organically by slot.
-const VERTICAL_RATIOS = [
-  "aspect-[9/16]",
-  "aspect-[4/5]",
-  "aspect-[2/3]",
-  "aspect-[3/4]",
-  "aspect-[5/8]",
-] as const
+// Every box uses a sleek vertical Reel / Short aspect ratio.
+const VERTICAL_RATIOS = ["aspect-[9/16]", "aspect-[9/15]"] as const
 
 function ratioForCell(colIndex: number, rowIndex: number): string {
-  const index = (colIndex * 3 + rowIndex * 2 + (colIndex % 2)) % VERTICAL_RATIOS.length
-  return VERTICAL_RATIOS[index]
+  return VERTICAL_RATIOS[(colIndex + rowIndex) % VERTICAL_RATIOS.length]
+}
+
+function stableHash(input: string): number {
+  let hash = 0
+  for (let i = 0; i < input.length; i += 1) {
+    hash = (hash * 31 + input.charCodeAt(i)) >>> 0
+  }
+  return hash
+}
+
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}K`
+  return String(n)
+}
+
+function tileMetrics(tile: Tile) {
+  const h = stableHash(tile.id)
+  const likes = 12_000 + (h % 980_000)
+  const comments = 180 + ((h >>> 5) % 9_800)
+  const progress = 24 + ((h >>> 9) % 58)
+  const handle = `@${tile.tag.toLowerCase().replace(/[^a-z0-9]+/g, "") || "creator"}`
+  return {
+    likes: formatCompact(likes),
+    comments: formatCompact(comments),
+    progress,
+    handle,
+  }
 }
 
 function pickTwoDistinct(limit: number): [number, number] {
@@ -156,9 +178,11 @@ function ReelCard({
   ratioClass: string
   fading: boolean
 }) {
+  const meta = tileMetrics(tile)
+
   return (
     <div
-      className={`relative ${ratioClass} overflow-hidden border border-white/15 bg-[#121410] shadow-sm transition-all duration-300 ease-out select-none ${
+      className={`relative ${ratioClass} overflow-hidden rounded-xl border border-white/15 bg-[#0e100d] shadow-[0_8px_22px_rgba(0,0,0,0.45)] transition-all duration-300 ease-out select-none ${
         fading ? "scale-90 opacity-0 blur-[2px]" : "scale-100 opacity-100 blur-0"
       }`}
     >
@@ -170,17 +194,54 @@ function ReelCard({
         unoptimized
         className={`object-cover ${tile.pos ?? "object-center"}`}
       />
+      {/* Top & bottom Reel/Short vignette */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/55"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/80"
       />
-      <div className="relative z-10 flex items-center justify-between gap-1 p-1.5">
-        <span className="truncate bg-black/75 px-1 py-0.5 font-mono text-[7.5px] font-bold tracking-[0.05em] text-[#a6f805] uppercase backdrop-blur-xs">
-          {tile.tag}
+
+      {/* Top row: Reels/Shorts indicator + duration pill */}
+      <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-1 px-2 pt-2">
+        <span className="inline-flex items-center gap-0.5 rounded-full bg-black/50 px-1.5 py-0.5 font-mono text-[6.5px] font-semibold tracking-[0.04em] text-white/95 uppercase backdrop-blur-sm">
+          <Play className="size-2 fill-[#a6f805] text-[#a6f805]" />
+          Short
         </span>
-        <span className="shrink-0 bg-black/75 px-1 py-0.5 font-mono text-[7.5px] text-white tabular-nums">
+        <span className="shrink-0 rounded-full bg-black/50 px-1.5 py-0.5 font-mono text-[6.5px] font-medium text-white/90 tabular-nums backdrop-blur-sm">
           {tile.duration}
         </span>
+      </div>
+
+      {/* Right-side Reel/Short action rail */}
+      <div className="absolute right-1.5 bottom-7 z-10 flex flex-col items-center gap-1.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+        <div className="flex flex-col items-center">
+          <Heart className="size-3 fill-white/15 stroke-[2]" />
+          <span className="font-mono text-[6px] leading-tight text-white/90 tabular-nums">
+            {meta.likes}
+          </span>
+        </div>
+        <div className="flex flex-col items-center">
+          <MessageCircle className="size-3 stroke-[2]" />
+          <span className="font-mono text-[6px] leading-tight text-white/90 tabular-nums">
+            {meta.comments}
+          </span>
+        </div>
+        <Send className="size-2.5 stroke-[2] text-white/90" />
+      </div>
+
+      {/* Bottom handle + thin playback progress bar */}
+      <div className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1.5 px-2 pb-1.5">
+        <div className="flex items-center gap-1 pr-5">
+          <span className="size-3 shrink-0 rounded-full border border-[#a6f805]/80 bg-black/70" />
+          <span className="truncate text-[7.5px] font-semibold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+            {meta.handle}
+          </span>
+        </div>
+        <div className="h-[2px] w-full overflow-hidden rounded-full bg-white/25">
+          <div
+            className="h-full rounded-full bg-[#a6f805]"
+            style={{ width: `${meta.progress}%` }}
+          />
+        </div>
       </div>
     </div>
   )
