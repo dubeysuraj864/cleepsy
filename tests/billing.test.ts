@@ -49,10 +49,10 @@ describe("plans", () => {
     expect(effectivePlan(base, now, env({ NODE_ENV: "production" }))).toBe("free")
     expect(effectivePlan({ ...base, subscriptionStatus: HACK_UNLIMITED_STATUS }, now, env({ NODE_ENV: "production" }))).toBe("unlimited")
     expect(effectivePlan({ ...base, role: "admin" }, now, on)).toBe("unlimited")
-    expect(verifyHackCode("dubeysuraj864", env({}))).toBe(true)
-    expect(verifyHackCode(" DUBEYSURAJ864 ", env({}))).toBe(true)
-    expect(verifyHackCode("WRONG", env({}))).toBe(false)
-    expect(verifyHackCode("CUSTOM", env({ HACK_CODE: "CUSTOM" }))).toBe(true)
+    expect(verifyHackCode("anything", env({}))).toBe(false)
+    expect(verifyHackCode("testcode", env({ HACK_CODE: "TESTCODE" }))).toBe(true)
+    expect(verifyHackCode(" TESTCODE ", env({ HACK_CODE: "TESTCODE" }))).toBe(true)
+    expect(verifyHackCode("WRONG", env({ HACK_CODE: "TESTCODE" }))).toBe(false)
   })
 
   it("follows the subscription status, with grace while past due", () => {
