@@ -6,6 +6,11 @@ export type AuthEnv = {
   ALLOWED_HOSTS?: string
   APP_URL?: string
   SESSION_SECRET?: string
+  AUTH_DISABLED?: string
+}
+
+export function authDisabled(env: Pick<AuthEnv, "AUTH_DISABLED"> | NodeJS.ProcessEnv = process.env): boolean {
+  return (env.AUTH_DISABLED as string | undefined)?.trim().toLowerCase() === "true"
 }
 
 export type GateInput = {
@@ -92,6 +97,7 @@ export function safeNextPath(value: string | null | undefined): string {
 /** The proxy only checks the signature; route handlers load the user and confirm they still exist. */
 export function gate({ pathname, headers, cookie, env, now = Date.now() }: GateInput): GateResult {
   if (!isHostAllowed(hostnameOf(headers.get("host")), allowedHosts(env))) return { action: "forbidden-host" }
+  if (authDisabled(env)) return { action: "allow" }
   if (isPublicPath(pathname)) return { action: "allow" }
   if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 16) return { action: "misconfigured" }
   if (verifySession(cookie, env.SESSION_SECRET, now)) return { action: "allow" }
@@ -103,6 +109,7 @@ export function authEnv(): AuthEnv {
     ALLOWED_HOSTS: process.env.ALLOWED_HOSTS,
     APP_URL: process.env.APP_URL,
     SESSION_SECRET: process.env.SESSION_SECRET,
+    AUTH_DISABLED: process.env.AUTH_DISABLED,
   }
 }
 
