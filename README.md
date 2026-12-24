@@ -116,7 +116,55 @@ More detail: [docs/google-oauth.md](docs/google-oauth.md), [docs/setup-other-sys
 
 ## Accounts and sign-in
 
-Every page except `/login`, `/pricing`, `/terms` and `/privacy` needs a signed-in user, on localhost too. Each user sees only their own videos, clips, jobs, uploads and YouTube channel.
+Every page except `/login`, `/pricing`, `/terms` and `/privacy` needs a signed-in user by default. Each user sees only their own videos, clips, jobs, uploads and YouTube channel.
+
+For single-user local development, set `AUTH_DISABLED="true"` in `.env.local` to skip the login screen and open the dashboard directly.
+
+## Running modes
+
+### 1. Full local (Mac + Ollama)
+
+Everything runs on your machine with no cloud services required:
+
+```env
+AI_PROVIDER="ollama"
+OLLAMA_BASE_URL="http://127.0.0.1:11434"
+OLLAMA_MODEL="qwen2.5:3b"
+CLEEPSY_WORKER="inline"
+STORAGE_DRIVER="local"
+DATABASE_URL="postgresql://localhost:5432/cleepsy"
+AUTH_DISABLED="true"
+```
+
+```bash
+npm run db:deploy
+npm run dev
+```
+
+Open [http://127.0.0.1:43123](http://127.0.0.1:43123), paste a YouTube URL (or upload a video) on **Create**, wait for clipping to finish, review in **Library**, and download or publish from **Publishing**.
+
+### 2. Hosted UI on Vercel + local worker on your Mac
+
+Deploy the Next.js UI/API to Vercel with a Postgres database (e.g., Neon) and Vercel Blob storage (`CLEEPSY_WORKER="external"`, `STORAGE_DRIVER="blob"`), then run heavy processing (yt-dlp, whisper.cpp, Ollama, FFmpeg) from your Mac against the same database and blob store:
+
+```env
+DATABASE_URL="<same postgres URL as Vercel>"
+BLOB_READ_WRITE_TOKEN="<same blob token as Vercel>"
+CLEEPSY_WORKER="external"
+STORAGE_DRIVER="blob"
+AI_PROVIDER="ollama"
+OLLAMA_BASE_URL="http://127.0.0.1:11434"
+OLLAMA_MODEL="qwen2.5:3b"
+```
+
+```bash
+npm run db:deploy   # once, against the cloud database
+npm run worker      # stays running and processes queued jobs
+```
+
+## Environment variables
+
+See [.env.example](.env.example) for the full list of variables (`AI_PROVIDER`, `OLLAMA_*`, `NVIDIA_API_KEY`, `ANTHROPIC_API_KEY`, `CLEEPSY_WORKER`, `STORAGE_DRIVER`, `AUTH_DISABLED`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `HACK_CODE`).
 
 - **Sign-in:** "Continue with Google" (`openid email profile`). Use the same Google OAuth client as YouTube and add `$APP_URL/api/auth/google/callback` as an authorized redirect URI.
 - **Local shortcut:** `AUTH_DEV_LOGIN="true"` adds an email-only sign-in for development. It never works when `NODE_ENV=production`.
