@@ -104,7 +104,7 @@ export async function runImport(db: PrismaClient, job: Job) {
   if (!video) throw new PermanentError("Source video is gone.")
   if (!video.permissionConfirmed) throw new PermanentError("Permission was not confirmed.")
   const settings = await getSettings(db, video.userId)
-  const { local: storage, store } = await storageContext(db, video.userId)
+  const { local: storage, store, driver } = await storageContext(db, video.userId)
   const disk = diskStatus(storage.root, settings.diskWarnThresholdGb)
   if (disk.blocked) throw new PermanentError("Not enough free disk space to download a video.")
   const key = sourceKey(video.userId, video.id)
@@ -198,7 +198,7 @@ export async function runImport(db: PrismaClient, job: Job) {
     }
   }
   let savedKey = key
-  if (await hasUserDrive(db, video.userId)) {
+  if (driver !== "local" && (await hasUserDrive(db, video.userId))) {
     try {
       await updateJobProgress(db, job.id, 95, "Saving heavy video to your Google Drive")
       const filename = `${(video.title || "source").replace(/[^\w.-]+/g, "_").slice(0, 60)}-${video.id}.mp4`

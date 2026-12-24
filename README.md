@@ -1,6 +1,6 @@
 # Cleepsy
 
-Cleepsy is a local studio for turning long gameplay, commentary, reactions, and livestreams into YouTube Shorts. It is meant to run on Suraj's MacBook Air (Apple Silicon, 16 GB) with no paid APIs and no hosting. Transcription is whisper.cpp, ranking is a local Ollama model, cuts are FFmpeg, and the database is Postgres.
+Cleepsy is a local studio for turning long gameplay, commentary, reactions, and livestreams into YouTube Shorts. It is meant to run on a Mac (Apple Silicon, 16 GB) with no paid APIs and no hosting. Transcription is whisper.cpp, ranking is a local Ollama model, cuts are FFmpeg, and the database is Postgres.
 
 The app listens on `127.0.0.1` only. YouTube tokens are encrypted with a key that stays in `.env.local`. Downloads require a checkbox that you own the video or have permission to reuse it. Cleepsy does not try to bypass DRM or access controls.
 
