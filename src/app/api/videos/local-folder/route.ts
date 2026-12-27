@@ -14,6 +14,8 @@ import { clipKey, sourceKey } from "@/lib/storage/blob"
 import { storageContext } from "@/lib/storage/context"
 import { styleForNewVideo } from "@/lib/styles/store"
 
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
+
 /** Scans a local folder on this Mac for video files and companion caption.txt metadata. */
 export async function GET(request: NextRequest) {
   return withUser(request, async (user) => {

@@ -7,7 +7,27 @@ import { toast } from "sonner"
 
 import { api } from "@/components/format"
 import { WorkerControl } from "@/components/worker-control"
+import { localMediaBase } from "@/lib/client/media-url"
 import { buildDailySlots } from "@/lib/import/schedule"
+
+function localFolderBase(): string {
+  if (typeof window === "undefined") return ""
+  const host = window.location.hostname
+  if (host === "127.0.0.1" || host === "localhost") return ""
+  return localMediaBase()
+}
+
+async function folderApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const base = localFolderBase()
+  if (!base) return api<T>(path, init)
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers || {}) },
+  })
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string }
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
+  return data
+}
 import { startAdaptivePoll } from "@/lib/client/poll"
 import { uploadSourceVideo } from "@/lib/client/upload-video"
 import { Badge } from "@/components/ui/badge"
@@ -132,7 +152,7 @@ export function CreatePage() {
     setScanningFolder(true)
     Promise.allSettled(
       DEFAULT_FOLDERS.map((dir) =>
-        api<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
+        folderApi<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
           `/api/videos/local-folder?path=${encodeURIComponent(dir)}`,
         ).then((res) => res.items.map((item) => ({ ...item, rootFolder: res.folderPath }))),
       ),
@@ -154,6 +174,10 @@ export function CreatePage() {
             }
             return next
           })
+        } else if (localFolderBase()) {
+          setFolderError(
+            "Local folder bridge offline — make sure `npm run dev` is running on your Mac (http://127.0.0.1:43123) to load ~/Downloads/reel-videos here.",
+          )
         }
       })
       .finally(() => {
@@ -245,7 +269,7 @@ export function CreatePage() {
     setScanningFolder(true)
     setFolderError("")
     try {
-      const body = await api<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
+      const body = await folderApi<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
         `/api/videos/local-folder?path=${encodeURIComponent(target)}`,
       )
       setFolderPath(body.folderPath)
@@ -283,7 +307,7 @@ export function CreatePage() {
       }
       let totalCount = 0
       for (const [root, filePaths] of byRoot.entries()) {
-        const body = await api<{ count: number; mode: string }>("/api/videos/local-folder", {
+        const body = await folderApi<{ count: number; mode: string }>("/api/videos/local-folder", {
           method: "POST",
           body: JSON.stringify({
             folderPath: root,
@@ -325,7 +349,7 @@ export function CreatePage() {
     setActiveBusy(true)
     try {
       let clipId = ""
-      const res = await api<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
+      const res = await folderApi<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
         method: "POST",
         body: JSON.stringify({
           folderPath: activeItem.rootFolder,
@@ -403,7 +427,7 @@ export function CreatePage() {
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i]
         const scheduleIso = slots[i].toISOString()
-        const imported = await api<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
+        const imported = await folderApi<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
           method: "POST",
           body: JSON.stringify({
             folderPath: item.rootFolder,
@@ -463,7 +487,7 @@ export function CreatePage() {
     if (folderItems.length === 0) return
     setSyncingStatus(true)
     try {
-      const body = await api<{
+      const body = await folderApi<{
         statuses: typeof syncMap
         counts: { youtubeUploaded: number; instagramUploaded: number; youtubeChecked: number; instagramChecked: number }
         youtubeError?: string
@@ -681,7 +705,7 @@ export function CreatePage() {
                         {item.coverPath ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={`/api/videos/local-folder/cover?path=${encodeURIComponent(item.coverPath)}`}
+                            src={`${localFolderBase()}/api/videos/local-folder/cover?path=${encodeURIComponent(item.coverPath)}`}
                             alt={item.title}
                             loading="lazy"
                             className="size-full object-cover"
@@ -891,7 +915,7 @@ export function CreatePage() {
                 {activeItem.coverPath ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={`/api/videos/local-folder/cover?path=${encodeURIComponent(activeItem.coverPath)}`}
+                    src={`${localFolderBase()}/api/videos/local-folder/cover?path=${encodeURIComponent(activeItem.coverPath)}`}
                     alt={activeItem.title}
                     className="h-32 w-20 shrink-0 border border-border object-cover"
                   />

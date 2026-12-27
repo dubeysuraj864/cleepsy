@@ -13,6 +13,8 @@ import {
 import { getInstagramCredentials } from "@/lib/instagram/service"
 import { authorizedClient, youtubeConnection } from "@/lib/youtube/google"
 
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
+
 type SyncBody = {
   items?: Array<{ filePath: string; title: string }>
 }

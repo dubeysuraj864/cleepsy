@@ -9,6 +9,8 @@ import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 import { getServerSettings } from "@/lib/settings/store"
 
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
+
 const WORKER_HEARTBEAT_STALE_MS = 2 * 60 * 1000
 
 function hasCommand(cmd: string): boolean {

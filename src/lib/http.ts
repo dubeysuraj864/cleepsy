@@ -1,5 +1,6 @@
 import { hostnameOf, isHostAllowed, isLocalHostname } from "./auth/hosts"
 import { allowedHosts } from "./auth/gate"
+import { isBridgeOrigin, isBridgePath } from "./auth/local-bridge"
 
 export class HttpError extends Error {
   constructor(
@@ -47,7 +48,14 @@ export function assertLocalhost(request: Request) {
     }
     const originHost = parsed.hostname.toLowerCase()
     const sameHost = originHost === hostname || (isLocalHostname(originHost) && isLocalHostname(hostname))
-    if (!sameHost || !isHostAllowed(originHost, allowed)) {
+    let pathname = ""
+    try {
+      pathname = new URL(request.url).pathname
+    } catch {
+      pathname = ""
+    }
+    const bridgeAllowed = isLocalHostname(hostname) && isBridgePath(pathname) && isBridgeOrigin(origin)
+    if (!bridgeAllowed && (!sameHost || !isHostAllowed(originHost, allowed))) {
       throw new HttpError(403, "Cross-origin requests are blocked.")
     }
   }

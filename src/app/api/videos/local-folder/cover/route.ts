@@ -7,6 +7,8 @@ import { withUser } from "@/lib/auth/user"
 import { HttpError } from "@/lib/http"
 import { resolveLocalFolderPath } from "@/lib/import/local-folder"
 
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
+
 const ALLOWED_IMAGE_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
