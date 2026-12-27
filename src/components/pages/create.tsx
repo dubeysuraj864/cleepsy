@@ -12,8 +12,19 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DateTimePicker } from "@/components/ui/date-time-picker"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
 
 const PERMISSION = "I own this video or have permission to reuse it. Cleepsy will not try to bypass DRM or access controls."
 const DEFAULT_FOLDERS = ["~/Downloads/lostsecrets.ai", "~/Downloads/output-old"]
@@ -69,6 +80,12 @@ export function CreatePage() {
   const [scanningFolder, setScanningFolder] = useState(false)
   const [importingFolder, setImportingFolder] = useState(false)
   const [folderError, setFolderError] = useState("")
+  const [activeItem, setActiveItem] = useState<FolderItem | null>(null)
+  const [activeScheduleAt, setActiveScheduleAt] = useState("")
+  const [activePrivacy, setActivePrivacy] = useState<"public" | "private" | "unlisted">("public")
+  const [activeTargetYt, setActiveTargetYt] = useState(true)
+  const [activeTargetIg, setActiveTargetIg] = useState(true)
+  const [activeBusy, setActiveBusy] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -280,6 +297,78 @@ export function CreatePage() {
     }
   }
 
+  async function publishActiveItem(mode: "now" | "schedule") {
+    if (!activeItem) return
+    if (!activeTargetYt && !activeTargetIg) {
+      toast.error("Select at least YouTube or Instagram.")
+      return
+    }
+    if (mode === "schedule" && !activeScheduleAt) {
+      toast.error("Pick a date and time to schedule.")
+      return
+    }
+    setActiveBusy(true)
+    try {
+      let clipId = ""
+      const res = await api<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
+        method: "POST",
+        body: JSON.stringify({
+          folderPath: activeItem.rootFolder,
+          filePaths: [activeItem.filePath],
+          mode: "ready",
+          autoApprove: true,
+          permissionConfirmed: true,
+        }),
+      })
+      clipId = res.imported?.[0]?.clipId || ""
+      if (!clipId) {
+        // Already imported — find its clip ID by title
+        const lib = await api<{ clips: { id: string; title: string }[] }>("/api/clips")
+        clipId = lib.clips.find((c) => c.title === activeItem.title)?.id || ""
+      }
+      if (!clipId) {
+        toast.info("Imported! Open Publishing to schedule or upload.")
+        setActiveItem(null)
+        return
+      }
+      const scheduleIso = mode === "schedule" ? new Date(activeScheduleAt).toISOString() : null
+      if (activeTargetYt) {
+        await api("/api/youtube/upload", {
+          method: "POST",
+          body: JSON.stringify({
+            clipId,
+            privacy: activePrivacy,
+            scheduleAt: scheduleIso,
+            confirmPublic: activePrivacy === "public",
+          }),
+        })
+      }
+      if (activeTargetIg) {
+        await api("/api/instagram/upload", {
+          method: "POST",
+          body: JSON.stringify({
+            clipId,
+            scheduleAt: scheduleIso,
+            shareToFeed: true,
+          }),
+        })
+      }
+      toast.success(
+        mode === "schedule"
+          ? `Scheduled for ${new Date(activeScheduleAt).toLocaleString()}!`
+          : "Queued for upload!",
+      )
+      setFolderItems((prev) =>
+        prev.map((item) => (item.filePath === activeItem.filePath ? { ...item, alreadyImported: true } : item)),
+      )
+      setActiveItem(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not queue upload")
+    } finally {
+      setActiveBusy(false)
+    }
+  }
+
   const rootFolders = useMemo(
     () => Array.from(new Set(folderItems.map((item) => item.rootFolder))),
     [folderItems],
@@ -443,15 +532,15 @@ export function CreatePage() {
                     <div
                       key={item.filePath}
                       onClick={() => {
-                        if (item.alreadyImported) return
-                        setSelectedPaths((prev) => ({ ...prev, [item.filePath]: !prev[item.filePath] }))
+                        setActiveScheduleAt("")
+                        setActiveItem({ ...item })
                       }}
-                      className={`group relative flex flex-col overflow-hidden border transition-colors ${
+                      className={`group relative flex cursor-pointer flex-col overflow-hidden border transition-colors ${
                         item.alreadyImported
-                          ? "border-border bg-muted/30 opacity-70"
+                          ? "border-border bg-muted/30 opacity-85 hover:border-foreground/50"
                           : isSelected
-                            ? "cursor-pointer border-primary bg-primary/5 ring-1 ring-primary"
-                            : "cursor-pointer border-border bg-card hover:border-foreground/50"
+                            ? "border-primary bg-primary/5 ring-1 ring-primary"
+                            : "border-border bg-card hover:border-foreground/50"
                       }`}
                     >
                       <div className="relative aspect-[9/16] w-full overflow-hidden bg-muted">
@@ -643,6 +732,106 @@ export function CreatePage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={activeItem !== null} onOpenChange={(open) => !open && setActiveItem(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{activeItem?.title || "Video details"}</DialogTitle>
+            <DialogDescription>
+              Tap to upload immediately or schedule / reschedule when this video publishes to YouTube and/or Instagram.
+            </DialogDescription>
+          </DialogHeader>
+          {activeItem ? (
+            <div className="space-y-4">
+              <div className="flex gap-3">
+                {activeItem.coverPath ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={`/api/videos/local-folder/cover?path=${encodeURIComponent(activeItem.coverPath)}`}
+                    alt={activeItem.title}
+                    className="h-32 w-20 shrink-0 border border-border object-cover"
+                  />
+                ) : null}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="grid-item-title">Title</Label>
+                    <Input
+                      id="grid-item-title"
+                      value={activeItem.title}
+                      onChange={(e) => setActiveItem({ ...activeItem, title: e.target.value })}
+                    />
+                  </div>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    {folderLabel(activeItem.rootFolder)}/{activeItem.fileName} · {formatMb(activeItem.sizeBytes)}
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="grid-item-desc">Caption / Description</Label>
+                <Textarea
+                  id="grid-item-desc"
+                  rows={3}
+                  value={activeItem.description}
+                  onChange={(e) => setActiveItem({ ...activeItem, description: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Platforms</Label>
+                  <div className="flex items-center gap-4 border border-border px-3 py-2 text-xs">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <Checkbox checked={activeTargetYt} onCheckedChange={(c) => setActiveTargetYt(c === true)} />
+                      YouTube
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <Checkbox checked={activeTargetIg} onCheckedChange={(c) => setActiveTargetIg(c === true)} />
+                      Instagram
+                    </label>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>YouTube Privacy</Label>
+                  <Select value={activePrivacy} onValueChange={(v) => setActivePrivacy((v as "public" | "private" | "unlisted") || "public")}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="public">Public</SelectItem>
+                      <SelectItem value="unlisted">Unlisted</SelectItem>
+                      <SelectItem value="private">Private</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Schedule / Reschedule (optional)</Label>
+                <DateTimePicker
+                  value={activeScheduleAt}
+                  onChange={setActiveScheduleAt}
+                  placeholder="Pick publish date & time"
+                />
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter className="flex-wrap gap-2">
+            <Button variant="outline" disabled={activeBusy} onClick={() => setActiveItem(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={activeBusy || !activeScheduleAt}
+              onClick={() => void publishActiveItem("schedule")}
+            >
+              {activeBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+              Schedule
+            </Button>
+            <Button disabled={activeBusy} onClick={() => void publishActiveItem("now")}>
+              {activeBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+              Upload now
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
