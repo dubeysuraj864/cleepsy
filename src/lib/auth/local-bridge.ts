@@ -23,7 +23,8 @@ export function isBridgePath(pathname: string): boolean {
   return (
     pathname === "/api/videos/local-folder" ||
     pathname.startsWith("/api/videos/local-folder/") ||
-    pathname === "/api/worker/local"
+    pathname === "/api/worker/local" ||
+    pathname === "/api/clips"
   )
 }
 

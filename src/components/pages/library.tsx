@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { ApiError, api, formatClock } from "@/components/format"
 import { UpgradePanel } from "@/components/upgrade-panel"
 import { startAdaptivePoll } from "@/lib/client/poll"
-import { localClipMediaUrl } from "@/lib/client/media-url"
+import { localClipMediaUrl, localMediaBase } from "@/lib/client/media-url"
 import { formatStudioDescription } from "@/lib/youtube/studio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -39,6 +39,7 @@ type Scores = {
 
 type ClipUpload = {
   id: string
+  platform?: string
   status: string
   youtubeVideoId: string
   privacy: string
@@ -98,7 +99,25 @@ export function LibraryPage() {
 
   async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
-      const body = await api<{ clips: Clip[] }>("/api/clips")
+      let body = await api<{ clips: Clip[] }>("/api/clips")
+      // When viewing the hosted Vercel UI with no cloud clips yet, fall back to
+      // the local Mac server so imported, scheduled, and uploaded videos appear here too.
+      if (body.clips.length === 0 && typeof window !== "undefined") {
+        const host = window.location.hostname
+        if (host !== "127.0.0.1" && host !== "localhost") {
+          try {
+            const res = await fetch(`${localMediaBase()}/api/clips`)
+            if (res.ok) {
+              const localBody = (await res.json()) as { clips?: Clip[] }
+              if (Array.isArray(localBody.clips) && localBody.clips.length > 0) {
+                body = { clips: localBody.clips }
+              }
+            }
+          } catch {
+            /* local server not running */
+          }
+        }
+      }
       setClips((previous) =>
         body.clips.map((serverClip) => {
           if (!dirtyIdsRef.current.has(serverClip.id)) return serverClip

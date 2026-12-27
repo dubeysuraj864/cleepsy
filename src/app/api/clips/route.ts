@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server"
 import { withUser } from "@/lib/auth/user"
 import { prisma } from "@/lib/db"
 
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
+
 export async function GET(request: NextRequest) {
   return withUser(request, async (user) => {
     const status = request.nextUrl.searchParams.get("status")
