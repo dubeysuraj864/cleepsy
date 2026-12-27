@@ -2,11 +2,12 @@
 
 import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
-import { CheckCircle2, FolderOpen, Loader2, RefreshCw } from "lucide-react"
+import { CheckCircle2, Clock, FolderOpen, Loader2, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
 import { WorkerControl } from "@/components/worker-control"
+import { buildDailySlots } from "@/lib/import/schedule"
 import { startAdaptivePoll } from "@/lib/client/poll"
 import { uploadSourceVideo } from "@/lib/client/upload-video"
 import { Badge } from "@/components/ui/badge"
@@ -87,6 +88,7 @@ export function CreatePage() {
   const [activeTargetYt, setActiveTargetYt] = useState(true)
   const [activeTargetIg, setActiveTargetIg] = useState(true)
   const [activeBusy, setActiveBusy] = useState(false)
+  const [autoScheduling, setAutoScheduling] = useState(false)
   const [syncingStatus, setSyncingStatus] = useState(false)
   const [syncMap, setSyncMap] = useState<
     Record<
@@ -382,6 +384,81 @@ export function CreatePage() {
     }
   }
 
+  async function autoScheduleTwiceDaily() {
+    const selected = folderItems.filter((item) => selectedPaths[item.filePath] && !item.alreadyImported)
+    const targets = selected.length > 0 ? selected : visibleItems.filter((item) => !item.alreadyImported)
+    if (targets.length === 0) {
+      toast.info("No unimported videos left to schedule.")
+      return
+    }
+    setAutoScheduling(true)
+    try {
+      const slots = buildDailySlots(targets.length, new Date())
+      let ytQueued = 0
+      let igQueued = 0
+      let ytFailed = 0
+      let igFailed = 0
+
+      // Import each video as ready & approved and assign its 8:00 AM / 6:30 PM slot.
+      for (let i = 0; i < targets.length; i++) {
+        const item = targets[i]
+        const scheduleIso = slots[i].toISOString()
+        const imported = await api<{ imported: { clipId?: string }[] }>("/api/videos/local-folder", {
+          method: "POST",
+          body: JSON.stringify({
+            folderPath: item.rootFolder,
+            filePaths: [item.filePath],
+            mode: "ready",
+            autoApprove: true,
+            permissionConfirmed: true,
+          }),
+        })
+        const clipId = imported.imported?.[0]?.clipId
+        if (!clipId) continue
+
+        try {
+          await api("/api/youtube/upload", {
+            method: "POST",
+            body: JSON.stringify({ clipId, privacy: "public", scheduleAt: scheduleIso, confirmPublic: true }),
+          })
+          ytQueued += 1
+        } catch {
+          ytFailed += 1
+        }
+        try {
+          await api("/api/instagram/upload", {
+            method: "POST",
+            body: JSON.stringify({ clipId, scheduleAt: scheduleIso, shareToFeed: true }),
+          })
+          igQueued += 1
+        } catch {
+          igFailed += 1
+        }
+      }
+
+      setFolderItems((prev) => {
+        const done = new Set(targets.map((t) => t.filePath))
+        return prev.map((item) => (done.has(item.filePath) ? { ...item, alreadyImported: true } : item))
+      })
+      setSelectedPaths({})
+      const first = slots[0].toLocaleString()
+      const last = slots[slots.length - 1].toLocaleString()
+      toast.success(
+        `Scheduled ${targets.length} video${targets.length === 1 ? "" : "s"} (8:00 AM & 6:30 PM daily: ${first} → ${last}). YT: ${ytQueued}, IG: ${igQueued}.`,
+      )
+      if (ytFailed > 0 && ytQueued === 0) {
+        toast.warning("Connect YouTube in Publishing to enable automatic YouTube uploads.")
+      }
+      if (igFailed > 0 && igQueued === 0) {
+        toast.warning("Connect Instagram in Publishing to enable automatic Instagram uploads.")
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Auto-scheduling failed")
+    } finally {
+      setAutoScheduling(false)
+    }
+  }
+
   async function syncUploadedStatuses() {
     if (folderItems.length === 0) return
     setSyncingStatus(true)
@@ -501,9 +578,8 @@ export function CreatePage() {
                   <button
                     type="button"
                     onClick={() => setFolderFilter("all")}
-                    className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${
-                      folderFilter === "all" ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
-                    }`}
+                    className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${folderFilter === "all" ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
+                      }`}
                   >
                     All ({folderItems.length})
                   </button>
@@ -514,9 +590,8 @@ export function CreatePage() {
                         key={root}
                         type="button"
                         onClick={() => setFolderFilter(root)}
-                        className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${
-                          folderFilter === root ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
-                        }`}
+                        className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${folderFilter === root ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
+                          }`}
                       >
                         {folderLabel(root)} ({count})
                       </button>
@@ -524,6 +599,16 @@ export function CreatePage() {
                   })}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={autoScheduling || visibleItems.filter((item) => !item.alreadyImported).length === 0}
+                    onClick={() => void autoScheduleTwiceDaily()}
+                    title="Auto-pick selected (or all visible) videos and schedule them daily at 8:00 AM & 6:30 PM to both YouTube and Instagram (Public)"
+                  >
+                    {autoScheduling ? <Loader2 className="size-3.5 animate-spin" /> : <Clock className="size-3.5" />}
+                    Auto-schedule 8:00 AM &amp; 6:30 PM (YT + IG)
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -585,13 +670,12 @@ export function CreatePage() {
                         setActiveScheduleAt("")
                         setActiveItem({ ...item })
                       }}
-                      className={`group relative flex cursor-pointer flex-col overflow-hidden border transition-colors ${
-                        item.alreadyImported
-                          ? "border-border bg-muted/30 opacity-85 hover:border-foreground/50"
-                          : isSelected
-                            ? "border-primary bg-primary/5 ring-1 ring-primary"
-                            : "border-border bg-card hover:border-foreground/50"
-                      }`}
+                      className={`group relative flex cursor-pointer flex-col overflow-hidden border transition-colors ${item.alreadyImported
+                        ? "border-border bg-muted/30 opacity-85 hover:border-foreground/50"
+                        : isSelected
+                          ? "border-primary bg-primary/5 ring-1 ring-primary"
+                          : "border-border bg-card hover:border-foreground/50"
+                        }`}
                     >
                       <div className="relative aspect-[9/16] w-full overflow-hidden bg-muted">
                         {item.coverPath ? (
