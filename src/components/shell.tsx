@@ -10,7 +10,7 @@ import { SiteFrame } from "@/components/site-frame"
 import { ShortsWall } from "@/components/shorts-wall"
 import { UsageMenu } from "@/components/usage-menu"
 import { Skeleton } from "@/components/ui/page"
-import { CreditCard, House, Library, LogOut, Moon, Palette, Plus, Send, Settings, Sun } from "lucide-react"
+import { CheckCircle2, CreditCard, House, Library, LogOut, Moon, Palette, Plus, Send, Settings, Sun } from "lucide-react"
 
 type NavLink = { href: string; label: string; icon: typeof House }
 
@@ -20,6 +20,7 @@ const groups: { label?: string; links: NavLink[] }[] = [
     links: [
       { href: "/", label: "Overview", icon: House },
       { href: "/library", label: "Library", icon: Library },
+      { href: "/completed", label: "Completed", icon: CheckCircle2 },
       { href: "/styles", label: "Styles", icon: Palette },
       { href: "/publishing", label: "Publishing", icon: Send },
     ],

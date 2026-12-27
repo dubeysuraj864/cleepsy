@@ -87,7 +87,19 @@ const SCORE_LABELS: { key: keyof Scores; label: string }[] = [
   { key: "boundary", label: "Edges" },
 ]
 
-export function LibraryPage() {
+function isClipCompleted(clip: Clip): boolean {
+  const yt = clip.uploads?.find(
+    (u) => !u.platform || u.platform === "youtube" || u.platform === "youtube_studio",
+  )
+  const ig = clip.uploads?.find(
+    (u) => u.platform === "instagram" || u.platform === "instagram_manual",
+  )
+  const ytDone = yt?.status === "uploaded" || Boolean(yt?.youtubeVideoId)
+  const igDone = ig?.status === "uploaded" || Boolean(ig?.youtubeVideoId)
+  return ytDone && igDone
+}
+
+export function LibraryPage({ view = "active" }: { view?: "active" | "completed" } = {}) {
   const [clips, setClips] = useState<Clip[]>([])
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
@@ -321,28 +333,36 @@ export function LibraryPage() {
   }
   if (error) return <p className="border border-destructive bg-destructive/10 px-4 py-3 font-mono text-xs text-destructive">{error}</p>
 
+  const visibleClips = clips.filter((clip) =>
+    view === "completed" ? isClipCompleted(clip) : !isClipCompleted(clip),
+  )
+
   return (
     <div className="animate-rise space-y-5">
       <header className="border-b border-border pb-4">
         <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
-          Library
+          {view === "completed" ? "Completed" : "Library"}
         </p>
         <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
-          Clip library
+          {view === "completed" ? "Completed videos" : "Clip library"}
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Review the cut, the wording, and the score breakdown. Nothing here is a guarantee that a Short will travel. Approve a clip when you would actually post it.
+          {view === "completed"
+            ? "Videos already published to both YouTube and Instagram."
+            : "Review, edit, schedule, and publish your clips. Once a video is uploaded to both YouTube and Instagram, it moves automatically to Completed."}
         </p>
       </header>
-      {clips.length === 0 && (
+      {visibleClips.length === 0 && (
         <Card>
           <CardContent className="text-sm text-muted-foreground">
-            No clips yet. Generate some from a video you have permission to reuse.
+            {view === "completed"
+              ? "No videos have been published to both YouTube and Instagram yet."
+              : "No clips waiting to be published. Import more from Create."}
           </CardContent>
         </Card>
       )}
       <div className="grid gap-5">
-        {clips.map((clip) => {
+        {visibleClips.map((clip) => {
           const ytUpload = clip.uploads?.find(
             (u) => !u.platform || u.platform === "youtube" || u.platform === "youtube_studio",
           )
