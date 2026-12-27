@@ -800,18 +800,19 @@ export async function runInstagramUpload(db: PrismaClient, job: Job) {
       })
       tempTunnel = tunnel.proc
       const candidateUrl = `${tunnel.url}/reel.mp4`
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 2000))
+      // Wait briefly for Cloudflare edge registration; try a local probe but
+      // don't abort if macOS caches DNS since Meta's servers resolve it directly.
+      await new Promise((r) => setTimeout(r, 8_000))
+      for (let i = 0; i < 6; i++) {
         try {
           const check = await fetch(candidateUrl, { method: "GET", headers: { Range: "bytes=0-10" } })
-          if (check.ok || check.status === 206) {
-            signedUrl = candidateUrl
-            break
-          }
+          if (check.ok || check.status === 206) break
         } catch {
-          /* wait for tunnel DNS propagation */
+          /* ignore transient local DNS */
         }
+        await new Promise((r) => setTimeout(r, 2_000))
       }
+      signedUrl = candidateUrl
     } catch (error) {
       tempTunnel?.kill()
       tempServer.close()
