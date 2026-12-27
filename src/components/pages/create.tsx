@@ -2,10 +2,11 @@
 
 import Link from "next/link"
 import { useEffect, useMemo, useState } from "react"
-import { CheckCircle2, FolderOpen, Loader2 } from "lucide-react"
+import { CheckCircle2, FolderOpen, Loader2, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { WorkerControl } from "@/components/worker-control"
 import { startAdaptivePoll } from "@/lib/client/poll"
 import { uploadSourceVideo } from "@/lib/client/upload-video"
 import { Badge } from "@/components/ui/badge"
@@ -86,6 +87,18 @@ export function CreatePage() {
   const [activeTargetYt, setActiveTargetYt] = useState(true)
   const [activeTargetIg, setActiveTargetIg] = useState(true)
   const [activeBusy, setActiveBusy] = useState(false)
+  const [syncingStatus, setSyncingStatus] = useState(false)
+  const [syncMap, setSyncMap] = useState<
+    Record<
+      string,
+      {
+        imported: boolean
+        clipId?: string
+        youtube: { uploaded: boolean; videoId?: string; url?: string; matchedBy?: string }
+        instagram: { uploaded: boolean; mediaId?: string; permalink?: string; matchedBy?: string }
+      }
+    >
+  >({})
 
   useEffect(() => {
     let alive = true
@@ -369,6 +382,34 @@ export function CreatePage() {
     }
   }
 
+  async function syncUploadedStatuses() {
+    if (folderItems.length === 0) return
+    setSyncingStatus(true)
+    try {
+      const body = await api<{
+        statuses: typeof syncMap
+        counts: { youtubeUploaded: number; instagramUploaded: number; youtubeChecked: number; instagramChecked: number }
+        youtubeError?: string
+        instagramError?: string
+      }>("/api/videos/local-folder/sync-status", {
+        method: "POST",
+        body: JSON.stringify({
+          items: folderItems.map((item) => ({ filePath: item.filePath, title: item.title })),
+        }),
+      })
+      setSyncMap(body.statuses)
+      toast.success(
+        `Synced! Found ${body.counts.youtubeUploaded} on YouTube & ${body.counts.instagramUploaded} on Instagram.`,
+      )
+      if (body.youtubeError) toast.warning(`YouTube check: ${body.youtubeError}`)
+      if (body.instagramError) toast.warning(`Instagram check: ${body.instagramError}`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not sync uploaded status")
+    } finally {
+      setSyncingStatus(false)
+    }
+  }
+
   const rootFolders = useMemo(
     () => Array.from(new Set(folderItems.map((item) => item.rootFolder))),
     [folderItems],
@@ -381,16 +422,19 @@ export function CreatePage() {
 
   return (
     <div className="animate-rise space-y-6">
-      <header className="border-b border-border pb-4">
-        <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
-          Create
-        </p>
-        <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
-          Create clips
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Paste a YouTube link you are allowed to reuse, upload a file, or pick ready-to-publish videos straight from your local folders below.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
+            Create
+          </p>
+          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
+            Create clips
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            Paste a YouTube link you are allowed to reuse, upload a file, or pick ready-to-publish videos straight from your local folders below.
+          </p>
+        </div>
+        <WorkerControl />
       </header>
 
       <Card>
@@ -406,9 +450,15 @@ export function CreatePage() {
               </CardDescription>
             </div>
             {folderItems.length > 0 ? (
-              <Badge variant="outline" className="font-mono">
-                {folderItems.length} videos found
-              </Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" disabled={syncingStatus} onClick={() => void syncUploadedStatuses()}>
+                  {syncingStatus ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                  Sync YT/IG status
+                </Button>
+                <Badge variant="outline" className="font-mono">
+                  {folderItems.length} videos found
+                </Badge>
+              </div>
             ) : null}
           </div>
         </CardHeader>
@@ -590,6 +640,16 @@ export function CreatePage() {
                           {item.captionPath ? (
                             <Badge variant="outline" className="px-1 py-0 font-mono text-[9px]">
                               caption
+                            </Badge>
+                          ) : null}
+                          {syncMap[item.filePath]?.youtube.uploaded ? (
+                            <Badge variant="secondary" className="px-1 py-0 font-mono text-[9px]">
+                              YT ✓
+                            </Badge>
+                          ) : null}
+                          {syncMap[item.filePath]?.instagram.uploaded ? (
+                            <Badge variant="secondary" className="px-1 py-0 font-mono text-[9px]">
+                              IG ✓
                             </Badge>
                           ) : null}
                         </div>

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { WorkerControl } from "@/components/worker-control"
 import { startAdaptivePoll } from "@/lib/client/poll"
 import { QUOTA_COSTS } from "@/lib/constants"
 import { formatStudioDescription, youtubeStudioUploadUrl } from "@/lib/youtube/studio"
@@ -359,16 +360,19 @@ export function PublishingPage() {
 
   return (
     <div className="animate-rise space-y-5">
-      <header className="border-b border-border pb-4">
-        <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
-          Publishing
-        </p>
-        <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
-          Publishing
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Uploads use your own Google Cloud project. An unverified app can be limited to private videos until Google reviews it. Default privacy stays private.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.14em] text-muted-foreground uppercase">
+            Publishing
+          </p>
+          <h1 className="mt-1 font-display text-3xl font-bold tracking-tight md:text-4xl">
+            Publishing
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            Uploads use your own Google Cloud project. An unverified app can be limited to private videos until Google reviews it. Default privacy stays private.
+          </p>
+        </div>
+        <WorkerControl />
       </header>
       <Card>
         <CardHeader className="border-b border-border pb-3">
