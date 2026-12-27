@@ -324,6 +324,10 @@ export function LibraryPage() {
             Boolean(igUpload?.youtubeVideoId)
           const isPublished =
             clip.status === "published" || clip.status === "uploaded" || isYtPublished
+          const hasScores = SCORE_LABELS.some((item) => clip.scores?.[item.key] !== undefined && clip.scores?.[item.key] !== null)
+          const scheduledIso =
+            ytUpload?.publishAt || ytUpload?.scheduledAt || igUpload?.publishAt || igUpload?.scheduledAt || null
+          const scheduledLabel = scheduledIso ? new Date(scheduledIso).toLocaleString() : ""
           const isUploading =
             !isPublished &&
             (latestUpload?.status === "pending" ||
@@ -354,11 +358,11 @@ export function LibraryPage() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="grid min-h-[460px] gap-6 p-5 lg:grid-cols-[300px_1fr]">
-              <div className="flex flex-col border border-border bg-black p-1">
+            <CardContent className="grid gap-4 p-4 lg:grid-cols-[190px_1fr]">
+              <div className="border border-border bg-black p-1">
                 {clip.outputKey ? (
                   <video
-                    className="aspect-[9/16] min-h-[420px] w-full bg-black object-cover"
+                    className="aspect-[9/16] max-h-[340px] w-full bg-black object-cover"
                     controls
                     playsInline
                     src={`/api/media/clips/${clip.id}`}
@@ -373,20 +377,20 @@ export function LibraryPage() {
                     }}
                   />
                 ) : (
-                  <div className="flex aspect-[9/16] min-h-[420px] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
+                  <div className="flex aspect-[9/16] max-h-[340px] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
                     {clip.status === "failed" ? clip.error || "Render failed" : "Render in progress or not started"}
                   </div>
                 )}
               </div>
-              <div className="flex flex-col justify-between space-y-4">
+              <div className="space-y-2.5">
                 <Input
                   value={clip.title}
                   disabled={isLocked}
                   onChange={(event) => update(clip.id, { title: event.target.value })}
                 />
                 <Textarea
-                  rows={6}
-                  className="min-h-36 max-h-64 resize-y overflow-y-auto"
+                  rows={3}
+                  className="min-h-20 max-h-40 resize-y overflow-y-auto"
                   value={clip.description}
                   disabled={isLocked}
                   onChange={(event) => update(clip.id, { description: event.target.value })}
@@ -396,37 +400,50 @@ export function LibraryPage() {
                   disabled={isLocked}
                   onChange={(event) => update(clip.id, { hashtags: event.target.value.split(/\s+/).filter(Boolean) })}
                 />
-                <div className="grid grid-cols-2 gap-2">
-                  <LabelledNumber
-                    label="Start (sec)"
-                    value={clip.startSec}
-                    disabled={isLocked}
-                    onChange={(startSec) => update(clip.id, { startSec })}
-                  />
-                  <LabelledNumber
-                    label="End (sec)"
-                    value={clip.endSec}
-                    disabled={isLocked}
-                    onChange={(endSec) => update(clip.id, { endSec })}
-                  />
-                </div>
-                <p className="border-l-2 border-primary pl-2.5 font-mono text-[11px] text-muted-foreground">
-                  {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · confidence {Math.round(clip.confidence * 100)}% · {clip.reason}
-                </p>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-2 border border-border bg-muted/35 p-3 sm:grid-cols-4">
-                  {SCORE_LABELS.map((item) => (
-                    <div key={item.key}>
-                      <div className="mb-1 flex justify-between font-mono text-[10px] tracking-[0.06em] text-muted-foreground uppercase">
-                        <span>{item.label}</span>
-                        <span className="tabular-nums text-foreground">{clip.scores[item.key] ?? "–"}</span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden border border-border bg-background">
-                        <div className="h-full bg-primary" style={{ width: `${Number(clip.scores[item.key] ?? 0)}%` }} />
-                      </div>
+                {hasScores ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <LabelledNumber
+                        label="Start (sec)"
+                        value={clip.startSec}
+                        disabled={isLocked}
+                        onChange={(startSec) => update(clip.id, { startSec })}
+                      />
+                      <LabelledNumber
+                        label="End (sec)"
+                        value={clip.endSec}
+                        disabled={isLocked}
+                        onChange={(endSec) => update(clip.id, { endSec })}
+                      />
                     </div>
-                  ))}
-                </div>
-                {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
+                    <p className="border-l-2 border-primary pl-2.5 font-mono text-[11px] text-muted-foreground">
+                      {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · confidence {Math.round(clip.confidence * 100)}% · {clip.reason}
+                    </p>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 border border-border bg-muted/35 p-3 sm:grid-cols-4">
+                      {SCORE_LABELS.map((item) => (
+                        <div key={item.key}>
+                          <div className="mb-1 flex justify-between font-mono text-[10px] tracking-[0.06em] text-muted-foreground uppercase">
+                            <span>{item.label}</span>
+                            <span className="tabular-nums text-foreground">{clip.scores[item.key] ?? "–"}</span>
+                          </div>
+                          <div className="h-1.5 overflow-hidden border border-border bg-background">
+                            <div className="h-full bg-primary" style={{ width: `${Number(clip.scores[item.key] ?? 0)}%` }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {!clip.scores.energyMeasured && <p className="font-mono text-[11px] text-muted-foreground">Energy was not measured, so that bar stays neutral at 50.</p>}
+                  </>
+                ) : (
+                  <p className="border-l-2 border-primary pl-2.5 font-mono text-[11px] text-muted-foreground">
+                    {formatClock(clip.startSec)}–{formatClock(clip.endSec)} · {clip.reason}
+                  </p>
+                )}
+                {scheduledLabel ? (
+                  <p className="border border-primary/40 bg-primary/10 px-2.5 py-1.5 font-mono text-[11px] text-primary">
+                    Publishes at: {scheduledLabel}
+                  </p>
+                ) : null}
                 {!isPublished && !isUploading && latestUpload?.status === "failed" && latestUpload.error ? (
                   <p className="border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-[11px] text-destructive">
                     Last upload failed: {latestUpload.error}
