@@ -94,12 +94,26 @@ export function LibraryPage() {
   const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const dirtyIdsRef = useRef<Set<string>>(new Set())
+  const bridgeBaseRef = useRef("")
 
   const pollRef = useRef<ReturnType<typeof startAdaptivePoll> | null>(null)
+
+  async function clipApi<T>(path: string, init?: RequestInit): Promise<T> {
+    const base = bridgeBaseRef.current
+    if (!base) return api<T>(path, init)
+    const response = await fetch(`${base}${path}`, {
+      ...init,
+      headers: { "content-type": "application/json", ...(init?.headers || {}) },
+    })
+    const data = (await response.json().catch(() => ({}))) as T & { error?: string }
+    if (!response.ok) throw new ApiError(response.status, data.error || `Request failed (${response.status})`)
+    return data
+  }
 
   async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
       let body = await api<{ clips: Clip[] }>("/api/clips")
+      bridgeBaseRef.current = ""
       // When viewing the hosted Vercel UI with no cloud clips yet, fall back to
       // the local Mac server so imported, scheduled, and uploaded videos appear here too.
       if (body.clips.length === 0 && typeof window !== "undefined") {
@@ -111,6 +125,7 @@ export function LibraryPage() {
               const localBody = (await res.json()) as { clips?: Clip[] }
               if (Array.isArray(localBody.clips) && localBody.clips.length > 0) {
                 body = { clips: localBody.clips }
+                bridgeBaseRef.current = localMediaBase()
               }
             }
           } catch {
@@ -193,7 +208,7 @@ export function LibraryPage() {
 
   async function save(clip: Clip) {
     try {
-      await api(`/api/clips/${clip.id}`, {
+      await clipApi(`/api/clips/${clip.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           title: clip.title,
@@ -212,7 +227,7 @@ export function LibraryPage() {
   }
 
   async function saveMetadata(clip: Clip) {
-    await api(`/api/clips/${clip.id}`, {
+    await clipApi(`/api/clips/${clip.id}`, {
       method: "PATCH",
       body: JSON.stringify({
         title: clip.title,
@@ -227,7 +242,8 @@ export function LibraryPage() {
     setBusyId(clip.id)
     try {
       await saveMetadata(clip)
-      const response = await fetch("/api/youtube/upload", {
+      const base = bridgeBaseRef.current
+      const response = await fetch(`${base}/api/youtube/upload`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ clipId: clip.id, confirmPublic }),
@@ -483,7 +499,7 @@ export function LibraryPage() {
                           setBusyId(clip.id)
                           try {
                             await save(clip)
-                            await api(`/api/clips/${clip.id}/render`, { method: "POST" })
+                            await clipApi(`/api/clips/${clip.id}/render`, { method: "POST" })
                             toast.success("Render queued")
                             await load()
                           } catch (reason) {
@@ -505,7 +521,7 @@ export function LibraryPage() {
                         onClick={async () => {
                           setBusyId(clip.id)
                           try {
-                            await api(`/api/clips/${clip.id}/approve`, { method: "POST" })
+                            await clipApi(`/api/clips/${clip.id}/approve`, { method: "POST" })
                             toast.success("Approved")
                             await load()
                           } catch (reason) {
@@ -537,7 +553,7 @@ export function LibraryPage() {
                   {clip.outputKey ? (
                     <>
                       <a
-                        href={`/api/media/clips/${clip.id}?download=1`}
+                        href={`${bridgeBaseRef.current}/api/media/clips/${clip.id}?download=1`}
                         download
                         className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
                       >
@@ -570,7 +586,7 @@ export function LibraryPage() {
                     onClick={async () => {
                       setBusyId(clip.id)
                       try {
-                        await api(`/api/clips/${clip.id}`, { method: "DELETE" })
+                        await clipApi(`/api/clips/${clip.id}`, { method: "DELETE" })
                         toast.success("Deleted locally")
                         await load()
                       } catch (reason) {

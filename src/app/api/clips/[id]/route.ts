@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server"
 
 import { withUser } from "@/lib/auth/user"
+
+export { bridgeOptions as OPTIONS } from "@/lib/auth/local-bridge"
 import { prisma } from "@/lib/db"
 import { HttpError, readJson } from "@/lib/http"
 import { normalizeHashtags } from "@/lib/highlights/parse"

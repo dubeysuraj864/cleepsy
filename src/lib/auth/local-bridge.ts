@@ -24,14 +24,17 @@ export function isBridgePath(pathname: string): boolean {
     pathname === "/api/videos/local-folder" ||
     pathname.startsWith("/api/videos/local-folder/") ||
     pathname === "/api/worker/local" ||
-    pathname === "/api/clips"
+    pathname === "/api/clips" ||
+    pathname.startsWith("/api/clips/") ||
+    pathname === "/api/youtube/upload" ||
+    pathname === "/api/instagram/upload"
   )
 }
 
 export function bridgeCorsHeaders(origin: string): HeadersInit {
   return {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": "content-type",
     "access-control-allow-private-network": "true",
     vary: "Origin",
