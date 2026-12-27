@@ -112,6 +112,7 @@ export function SettingsPage() {
         </p>
       </header>
       <FolderFormatPromptCard />
+      <OllamaSetupPromptCard />
       {isAdmin ? <AdminNote /> : null}
       {isAdmin ? (
       <Card>
@@ -311,6 +312,75 @@ function FolderFormatPromptCard() {
           }}
         >
           Copy prompt
+        </Button>
+      </CardContent>
+    </Card>
+  )
+}
+
+const OLLAMA_SETUP_PROMPT = `Set up Cleepsy on this Mac for local AI video clipping and automatic publishing to YouTube and Instagram:
+
+1. Install required tools (Homebrew, no sudo):
+   brew install node postgresql@16 ffmpeg yt-dlp ollama cmake cloudflared
+   brew services start postgresql@16
+   brew services start ollama
+
+2. Clone and run the built-in Mac setup script (builds whisper.cpp with Metal and downloads models):
+   git clone https://github.com/dubeysuraj864/cleepsy.git
+   cd cleepsy
+   bash scripts/setup-mac.sh
+
+3. Pull a local Ollama model for highlight ranking:
+   ollama pull llama3.2:3b
+
+4. Create the local Postgres database and configure .env.local:
+   createdb cleepsy
+   cp .env.example .env.local
+   Set in .env.local:
+   - DATABASE_URL="postgresql://<your-mac-user>@127.0.0.1:5432/cleepsy?schema=public"
+   - TOKEN_ENCRYPTION_KEY="<openssl rand -base64 32>"
+   - SESSION_SECRET="<openssl rand -base64 32>"
+   - AI_PROVIDER="ollama"
+   - OLLAMA_BASE_URL="http://127.0.0.1:11434"
+   - OLLAMA_MODEL="llama3.2:3b"
+   - STORAGE_DRIVER="local"
+   - CLEEPSY_WORKER="inline"
+   - AUTH_DISABLED="true"
+   (Optional for YouTube API uploads: add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.
+    Optional for Instagram Reels: connect your Instagram Business/Creator Account ID and Meta Graph API token in Publishing.)
+
+5. Apply migrations and verify tools:
+   set -a && source .env.local && set +a && npm run db:deploy
+   bash scripts/doctor
+
+6. Start Cleepsy (web UI + inline worker):
+   npm run dev
+   Open http://127.0.0.1:43123/create (or run "npm run worker" separately if using CLEEPSY_WORKER="external" with a hosted Vercel UI).`
+
+function OllamaSetupPromptCard() {
+  return (
+    <Card>
+      <CardHeader className="border-b border-border pb-3">
+        <CardTitle>Local setup prompt (Ollama, Whisper, Worker)</CardTitle>
+        <CardDescription>
+          Copy this prompt on any new Mac or into an AI coding assistant to configure Ollama, FFmpeg, whisper.cpp, cloudflared, Postgres, and the Cleepsy worker from scratch.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <pre className="max-h-56 overflow-auto border border-border bg-muted/50 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+          {OLLAMA_SETUP_PROMPT}
+        </pre>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            navigator.clipboard
+              .writeText(OLLAMA_SETUP_PROMPT)
+              .then(() => toast.success("Ollama setup prompt copied"))
+              .catch(() => toast.error("Could not copy prompt"))
+          }}
+        >
+          Copy setup prompt
         </Button>
       </CardContent>
     </Card>
