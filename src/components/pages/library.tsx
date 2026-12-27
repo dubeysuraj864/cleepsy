@@ -305,15 +305,25 @@ export function LibraryPage() {
       )}
       <div className="grid gap-5">
         {clips.map((clip) => {
-          const latestUpload = clip.uploads?.[0]
+          const ytUpload = clip.uploads?.find(
+            (u) => !u.platform || u.platform === "youtube" || u.platform === "youtube_studio",
+          )
+          const igUpload = clip.uploads?.find(
+            (u) => u.platform === "instagram" || u.platform === "instagram_manual",
+          )
+          const latestUpload = ytUpload ?? clip.uploads?.[0]
           const activeUploadJob = clip.jobs?.find((j) => j.type === "upload_youtube")
           const activeRenderJob = clip.jobs?.find((j) => j.type === "render_clip")
+          const isYtPublished =
+            ytUpload?.status === "uploaded" ||
+            ytUpload?.status === "scheduled" ||
+            Boolean(ytUpload?.youtubeVideoId)
+          const isIgPublished =
+            igUpload?.status === "uploaded" ||
+            igUpload?.status === "scheduled" ||
+            Boolean(igUpload?.youtubeVideoId)
           const isPublished =
-            clip.status === "published" ||
-            clip.status === "uploaded" ||
-            latestUpload?.status === "uploaded" ||
-            latestUpload?.status === "scheduled" ||
-            Boolean(latestUpload?.youtubeVideoId)
+            clip.status === "published" || clip.status === "uploaded" || isYtPublished
           const isUploading =
             !isPublished &&
             (latestUpload?.status === "pending" ||
@@ -328,17 +338,27 @@ export function LibraryPage() {
             <CardHeader className="border-b border-border pb-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle>{clip.sourceTitle}</CardTitle>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Badge variant="outline">{clip.status}</Badge>
                   <Badge variant="secondary">{clip.engine}</Badge>
+                  {isYtPublished ? (
+                    <Badge variant="secondary">
+                      {ytUpload?.status === "scheduled" ? "YT scheduled" : "YT published"}
+                    </Badge>
+                  ) : null}
+                  {isIgPublished ? (
+                    <Badge variant="secondary">
+                      {igUpload?.status === "scheduled" ? "IG scheduled" : "IG published"}
+                    </Badge>
+                  ) : null}
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="grid gap-5 lg:grid-cols-[260px_1fr]">
-              <div className="border border-border bg-black p-1">
+            <CardContent className="grid min-h-[460px] gap-6 p-5 lg:grid-cols-[300px_1fr]">
+              <div className="flex flex-col border border-border bg-black p-1">
                 {clip.outputKey ? (
                   <video
-                    className="aspect-[9/16] w-full bg-black"
+                    className="aspect-[9/16] min-h-[420px] w-full bg-black object-cover"
                     controls
                     playsInline
                     src={`/api/media/clips/${clip.id}`}
@@ -353,18 +373,20 @@ export function LibraryPage() {
                     }}
                   />
                 ) : (
-                  <div className="flex aspect-[9/16] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
+                  <div className="flex aspect-[9/16] min-h-[420px] items-center justify-center bg-muted px-3 text-center font-mono text-xs text-muted-foreground">
                     {clip.status === "failed" ? clip.error || "Render failed" : "Render in progress or not started"}
                   </div>
                 )}
               </div>
-              <div className="space-y-3">
+              <div className="flex flex-col justify-between space-y-4">
                 <Input
                   value={clip.title}
                   disabled={isLocked}
                   onChange={(event) => update(clip.id, { title: event.target.value })}
                 />
                 <Textarea
+                  rows={6}
+                  className="min-h-36 max-h-64 resize-y overflow-y-auto"
                   value={clip.description}
                   disabled={isLocked}
                   onChange={(event) => update(clip.id, { description: event.target.value })}
