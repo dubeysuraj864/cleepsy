@@ -470,7 +470,7 @@ export function CreatePage() {
       const first = slots[0].toLocaleString()
       const last = slots[slots.length - 1].toLocaleString()
       toast.success(
-        `Scheduled ${targets.length} video${targets.length === 1 ? "" : "s"} (8:00 AM & 6:30 PM daily: ${first} → ${last}). YT: ${ytQueued}, IG: ${igQueued}.`,
+        `Scheduled ${targets.length} video${targets.length === 1 ? "" : "s"} (4/day: 8 AM · 1 PM · 6:30 PM · 10 PM: ${first} → ${last}). YT: ${ytQueued}, IG: ${igQueued}.`,
       )
       if (ytFailed > 0 && ytQueued === 0) {
         toast.warning("Connect YouTube in Publishing to enable automatic YouTube uploads.")
@@ -630,10 +630,10 @@ export function CreatePage() {
                     variant="secondary"
                     disabled={autoScheduling || visibleItems.filter((item) => !item.alreadyImported).length === 0}
                     onClick={() => void autoScheduleTwiceDaily()}
-                    title="Auto-pick selected (or all visible) videos and schedule them daily at 8:00 AM & 6:30 PM to both YouTube and Instagram (Public)"
+                    title="Auto-pick selected (or all visible) videos and schedule 4/day at 8:00 AM, 1:00 PM, 6:30 PM & 10:00 PM to both YouTube and Instagram (Public)"
                   >
                     {autoScheduling ? <Loader2 className="size-3.5 animate-spin" /> : <Clock className="size-3.5" />}
-                    Auto-schedule 8:00 AM &amp; 6:30 PM (YT + IG)
+                    Auto-schedule 4/day (8 AM · 1 PM · 6:30 PM · 10 PM)
                   </Button>
                   <Button
                     size="sm"

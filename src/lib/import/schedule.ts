@@ -8,15 +8,22 @@ export const TWICE_DAILY_SLOTS: DailySlot[] = [
   { hour: 18, minute: 30 }, // 6:30 PM
 ]
 
+export const FOUR_DAILY_SLOTS: DailySlot[] = [
+  { hour: 8, minute: 0 },   // 8:00 AM
+  { hour: 13, minute: 0 },  // 1:00 PM
+  { hour: 18, minute: 30 }, // 6:30 PM
+  { hour: 22, minute: 0 },  // 10:00 PM
+]
+
 /**
  * Generates `count` upcoming publish timestamps using the given daily time slots
- * (defaults to 8:00 AM and 6:30 PM in local time), skipping any slot within
- * `minLeadMs` of `now`.
+ * (defaults to 8:00 AM, 1:00 PM, 6:30 PM, and 10:00 PM in local time), skipping any
+ * slot within `minLeadMs` of `now`.
  */
 export function buildDailySlots(
   count: number,
   now: Date = new Date(),
-  slots: DailySlot[] = TWICE_DAILY_SLOTS,
+  slots: DailySlot[] = FOUR_DAILY_SLOTS,
   minLeadMs: number = 2 * 60 * 1000,
 ): Date[] {
   if (count <= 0 || slots.length === 0) return []
