@@ -101,7 +101,7 @@ const DEFAULT_PREFS: Omit<UserSetting, "userId"> = {
   autoMetadata: true,
   publishFrequency: "manual",
   scheduleTime: "18:00",
-  defaultPrivacy: "private",
+  defaultPrivacy: "public",
   manualReview: true,
   allowUnattendedPublic: false,
   unattendedPublicConfirmedAt: null,

@@ -110,7 +110,7 @@ export function PublishingPage() {
   const [clips, setClips] = useState<Clip[]>([])
   const [error, setError] = useState("")
   const [connectError, setConnectError] = useState("")
-  const [privacy, setPrivacy] = useState("private")
+  const [privacy, setPrivacy] = useState("public")
   const [uploadMode, setUploadMode] = useState<"now" | "schedule">("now")
   const [scheduleAt, setScheduleAt] = useState("")
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -135,7 +135,7 @@ export function PublishingPage() {
       ])
       setStatus(next)
       setIgStatus(ig)
-      setPrivacy(next.settings.defaultPrivacy || "private")
+      setPrivacy(next.settings.defaultPrivacy || "public")
       setClips(
         library.clips.filter((clip) => {
           if (!clip.outputKey) return false
@@ -474,7 +474,7 @@ export function PublishingPage() {
               <Label className="font-mono text-[10.5px] tracking-[0.08em] text-muted-foreground uppercase">
                 Visibility
               </Label>
-              <Select value={privacy} onValueChange={(value) => void changePrivacy(value || "private")}>
+              <Select value={privacy} onValueChange={(value) => void changePrivacy(value || "public")}>
                 <SelectTrigger className="w-full">
                   <SelectValue>{PRIVACY_LABEL[privacy] ?? privacy}</SelectValue>
                 </SelectTrigger>

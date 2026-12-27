@@ -6,7 +6,7 @@ export type Privacy = "private" | "unlisted" | "public"
 
 export function normalizePrivacy(value: string): Privacy {
   if (value === "public" || value === "unlisted" || value === "private") return value
-  return "private"
+  return "public"
 }
 
 export function clipIdempotencyKey(clipId: string, fileSha256: string): string {

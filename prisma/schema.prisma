@@ -78,7 +78,7 @@ model UserSetting {
   autoMetadata                Boolean   @default(true)
   publishFrequency            String    @default("manual")
   scheduleTime                String    @default("18:00")
-  defaultPrivacy              String    @default("private")
+  defaultPrivacy              String    @default("public")
   manualReview                Boolean   @default(true)
   allowUnattendedPublic       Boolean   @default(false)
   unattendedPublicConfirmedAt DateTime?
