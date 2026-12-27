@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
-import { createReadStream } from "node:fs"
+import { spawn } from "node:child_process"
+import { createReadStream, statSync } from "node:fs"
 import { mkdir, rename, rm, stat } from "node:fs/promises"
+import http from "node:http"
 import path from "node:path"
 
 import type { Job, PrismaClient } from "@prisma/client"
@@ -743,11 +745,87 @@ export async function runInstagramUpload(db: PrismaClient, job: Job) {
     return { mediaId: existing.youtubeVideoId, skipped: true }
   }
 
-  const { store } = await storageContext(db, clip.userId)
-  const signedUrl = store.kind === "local" ? null : await store.signedUrl(clip.outputKey).catch(() => null)
+  const { local, store } = await storageContext(db, clip.userId)
+  let signedUrl = store.kind === "local" ? null : await store.signedUrl(clip.outputKey).catch(() => null)
+  let tempServer: http.Server | null = null
+  let tempTunnel: ReturnType<typeof spawn> | null = null
+
+  if (!signedUrl && store.kind === "local") {
+    const filePath = await store.fetchToFile(clip.outputKey, local.cache)
+    const size = statSync(filePath).size
+    const port = 43200 + Math.floor(Math.random() * 500)
+    tempServer = http.createServer((req, res) => {
+      const clean = (req.url || "").split("?")[0]
+      if (clean !== "/reel.mp4") {
+        res.writeHead(404)
+        res.end("Not found")
+        return
+      }
+      res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": size, "Accept-Ranges": "bytes" })
+      if (req.method === "HEAD") {
+        res.end()
+        return
+      }
+      createReadStream(filePath).pipe(res)
+    })
+    await new Promise<void>((resolve) => tempServer!.listen(port, "127.0.0.1", resolve))
+    try {
+      const tunnel = await new Promise<{ proc: ReturnType<typeof spawn>; url: string }>((resolve, reject) => {
+        const proc = spawn(
+          "cloudflared",
+          ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", `http://127.0.0.1:${port}`],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        )
+        let found = false
+        const timer = setTimeout(() => {
+          if (!found) {
+            proc.kill()
+            reject(new Error("Timed out starting cloudflared tunnel for Instagram upload."))
+          }
+        }, 30_000)
+        const onData = (chunk: Buffer) => {
+          const match = chunk.toString().match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i)
+          if (match && !found) {
+            found = true
+            clearTimeout(timer)
+            resolve({ proc, url: match[0] })
+          }
+        }
+        proc.stdout?.on("data", onData)
+        proc.stderr?.on("data", onData)
+        proc.on("error", (err) => {
+          clearTimeout(timer)
+          reject(err)
+        })
+      })
+      tempTunnel = tunnel.proc
+      const candidateUrl = `${tunnel.url}/reel.mp4`
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 2000))
+        try {
+          const check = await fetch(candidateUrl, { method: "GET", headers: { Range: "bytes=0-10" } })
+          if (check.ok || check.status === 206) {
+            signedUrl = candidateUrl
+            break
+          }
+        } catch {
+          /* wait for tunnel DNS propagation */
+        }
+      }
+    } catch (error) {
+      tempTunnel?.kill()
+      tempServer.close()
+      throw new PermanentError(
+        `Could not start temporary tunnel for Instagram Reel upload: ${error instanceof Error ? error.message : String(error)}. Install cloudflared via "brew install cloudflared" or configure R2/Blob storage.`,
+      )
+    }
+  }
+
   if (!signedUrl) {
+    tempTunnel?.kill()
+    tempServer?.close()
     throw new PermanentError(
-      "Instagram Graph API requires a publicly reachable video URL (e.g., configure R2/Blob storage). You can also download the MP4, copy the IG caption, and mark it posted manually on Publishing.",
+      "Instagram Graph API requires a publicly reachable video URL (install cloudflared locally or configure R2/Blob storage).",
     )
   }
 
@@ -789,5 +867,8 @@ export async function runInstagramUpload(db: PrismaClient, job: Job) {
     const message = error instanceof Error ? error.message : String(error)
     await db.upload.update({ where: { id: row.id }, data: { status: "failed", error: message.slice(0, 500) } })
     throw error
+  } finally {
+    tempTunnel?.kill()
+    tempServer?.close()
   }
 }

@@ -267,6 +267,23 @@ export function LibraryPage() {
     }
   }
 
+  async function postInstagramNow(clip: Clip) {
+    setBusyId(clip.id)
+    try {
+      await saveMetadata(clip)
+      const body = await clipApi<{ created?: boolean }>("/api/instagram/upload", {
+        method: "POST",
+        body: JSON.stringify({ clipId: clip.id, shareToFeed: true }),
+      })
+      toast.success(body.created === false ? "Instagram Reel already queued" : "Instagram Reel queued — publishing…")
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Instagram upload failed")
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   function update(id: string, patch: Partial<Clip>) {
     dirtyIdsRef.current.add(id)
     setClips((current) => current.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)))
@@ -566,11 +583,28 @@ export function LibraryPage() {
                             Uploading…
                           </>
                         ) : (
-                          "Upload now"
+                          "Upload YT"
                         )}
                       </Button>
                     </>
                   )}
+                  {clip.outputKey && !isIgPublished ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isRendering || busyId === clip.id || Boolean(activeIgJob)}
+                      onClick={() => void postInstagramNow(clip)}
+                    >
+                      {activeIgJob ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Posting IG…
+                        </>
+                      ) : (
+                        "Post to IG"
+                      )}
+                    </Button>
+                  ) : null}
                   {clip.outputKey ? (
                     <>
                       <a
