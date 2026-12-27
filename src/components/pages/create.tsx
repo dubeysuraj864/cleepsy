@@ -794,15 +794,15 @@ export function CreatePage() {
       </Card>
 
       <Dialog open={activeItem !== null} onOpenChange={(open) => !open && setActiveItem(null)}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{activeItem?.title || "Video details"}</DialogTitle>
+        <DialogContent className="flex max-h-[88vh] max-w-lg flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="shrink-0 border-b border-border px-6 py-4">
+            <DialogTitle className="line-clamp-2 pr-6">{activeItem?.title || "Video details"}</DialogTitle>
             <DialogDescription>
-              Tap to upload immediately or schedule / reschedule when this video publishes to YouTube and/or Instagram.
+              Upload immediately or schedule / reschedule when this video publishes to YouTube and/or Instagram.
             </DialogDescription>
           </DialogHeader>
           {activeItem ? (
-            <div className="space-y-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
               <div className="flex gap-3">
                 {activeItem.coverPath ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -830,7 +830,8 @@ export function CreatePage() {
                 <Label htmlFor="grid-item-desc">Caption / Description</Label>
                 <Textarea
                   id="grid-item-desc"
-                  rows={3}
+                  rows={5}
+                  className="max-h-44 min-h-24 resize-y overflow-y-auto"
                   value={activeItem.description}
                   onChange={(e) => setActiveItem({ ...activeItem, description: e.target.value })}
                 />
@@ -873,7 +874,7 @@ export function CreatePage() {
               </div>
             </div>
           ) : null}
-          <DialogFooter className="flex-wrap gap-2">
+          <DialogFooter className="shrink-0 flex-wrap gap-2 border-t border-border bg-card px-6 py-3">
             <Button variant="outline" disabled={activeBusy} onClick={() => setActiveItem(null)}>
               Cancel
             </Button>

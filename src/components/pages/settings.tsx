@@ -111,6 +111,7 @@ export function SettingsPage() {
           Defaults keep review on and privacy private. Unattended public posting stays off until you confirm it here.
         </p>
       </header>
+      <FolderFormatPromptCard />
       {isAdmin ? <AdminNote /> : null}
       {isAdmin ? (
       <Card>
@@ -266,6 +267,53 @@ export function SettingsPage() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+const FOLDER_FORMAT_PROMPT = `Save every generated video in a subfolder inside my Cleepsy folder (for example ~/Downloads/output-old/ or ~/Downloads/lostsecrets.ai/) using this exact structure:
+
+<root-folder>/
+  <NN>-<short-kebab-slug>/
+    <short-kebab-slug>.mp4   (1080x1920 vertical, H.264/AAC, ready for Shorts & Reels)
+    cover.png                (optional 9:16 thumbnail image)
+    caption.txt              (UTF-8 text file formatted as below)
+
+caption.txt format:
+- Line 1: Catchy title (max 100 characters, used as YouTube title and Reel headline)
+- Blank line
+- Body: Full description / story caption (English, Hindi, or bilingual; keep under 2,200 chars for Instagram Reels)
+- Blank line
+- Last line: Space-separated hashtags (e.g. #jagannath #puri #hindumythology)
+
+Do not include leading numbers or underscores in the title line. Cleepsy automatically detects the video, cover.png, title, description, and hashtags, and matches uploaded videos against YouTube and Instagram by title/caption.`
+
+function FolderFormatPromptCard() {
+  return (
+    <Card>
+      <CardHeader className="border-b border-border pb-3">
+        <CardTitle>Local folder format prompt (for LLMs)</CardTitle>
+        <CardDescription>
+          Copy this prompt into any LLM or video generator so new videos are saved in the exact layout Cleepsy auto-imports.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <pre className="max-h-56 overflow-auto border border-border bg-muted/50 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+          {FOLDER_FORMAT_PROMPT}
+        </pre>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            navigator.clipboard
+              .writeText(FOLDER_FORMAT_PROMPT)
+              .then(() => toast.success("Folder format prompt copied"))
+              .catch(() => toast.error("Could not copy prompt"))
+          }}
+        >
+          Copy prompt
+        </Button>
+      </CardContent>
+    </Card>
   )
 }
 
