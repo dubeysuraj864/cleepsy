@@ -271,13 +271,14 @@ export function SettingsPage() {
   )
 }
 
-const FOLDER_FORMAT_PROMPT = `Save every generated video in a subfolder inside my Cleepsy folder (for example ~/Downloads/output-old/ or ~/Downloads/lostsecrets.ai/) using this exact structure:
+const FOLDER_FORMAT_PROMPT = `Save every generated video in a subfolder inside my Cleepsy folder (~/Downloads/reel-videos/) using this exact structure:
 
-<root-folder>/
-  <NN>-<short-kebab-slug>/
-    <short-kebab-slug>.mp4   (1080x1920 vertical, H.264/AAC, ready for Shorts & Reels)
-    cover.png                (optional 9:16 thumbnail image)
-    caption.txt              (UTF-8 text file formatted as below)
+~/Downloads/reel-videos/
+  <series-or-channel>/
+    <NN>-<short-kebab-slug>/
+      <short-kebab-slug>.mp4   (1080x1920 vertical, H.264/AAC, ready for Shorts & Reels)
+      cover.png                (optional 9:16 thumbnail image)
+      caption.txt              (UTF-8 text file formatted as below)
 
 caption.txt format:
 - Line 1: Catchy title (max 100 characters, used as YouTube title and Reel headline)

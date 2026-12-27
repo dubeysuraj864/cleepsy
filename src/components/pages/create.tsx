@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 
 const PERMISSION = "I own this video or have permission to reuse it. Cleepsy will not try to bypass DRM or access controls."
-const DEFAULT_FOLDERS = ["~/Downloads/lostsecrets.ai", "~/Downloads/output-old"]
+const DEFAULT_FOLDERS = ["~/Downloads/reel-videos"]
 
 type Job = { id: string; status: string; progress: number; message: string; error: string; type: string; sourceVideoId?: string | null }
 type FolderItem = {
@@ -544,7 +544,7 @@ export function CreatePage() {
             <Input
               value={folderPath}
               onChange={(event) => setFolderPath(event.target.value)}
-              placeholder="~/Downloads/lostsecrets.ai"
+              placeholder="~/Downloads/reel-videos"
               className="flex-1 font-mono text-xs"
             />
             <Button variant="outline" disabled={scanningFolder || !folderPath.trim()} onClick={() => void scanFolder()}>

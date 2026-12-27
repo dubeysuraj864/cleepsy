@@ -136,7 +136,7 @@ async function collectVideos(
   }
 }
 
-export async function scanLocalFolder(rawPath: string, maxDepth = 2): Promise<{
+export async function scanLocalFolder(rawPath: string, maxDepth = 3): Promise<{
   folderPath: string
   items: LocalFolderItem[]
 }> {
