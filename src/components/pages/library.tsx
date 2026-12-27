@@ -270,7 +270,10 @@ export function LibraryPage() {
   async function postInstagramNow(clip: Clip) {
     setBusyId(clip.id)
     try {
-      await saveMetadata(clip)
+      // Only save edits if the clip isn't locked by an existing YouTube publish.
+      if (dirtyIdsRef.current.has(clip.id) && clip.status !== "published" && clip.status !== "uploaded") {
+        await saveMetadata(clip)
+      }
       const body = await clipApi<{ created?: boolean }>("/api/instagram/upload", {
         method: "POST",
         body: JSON.stringify({ clipId: clip.id, shareToFeed: true }),
