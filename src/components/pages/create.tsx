@@ -160,8 +160,10 @@ export function CreatePage() {
       .then((results) => {
         if (!alive) return
         const combined: FolderItem[] = []
+        let anyRejected = false
         for (const r of results) {
           if (r.status === "fulfilled") combined.push(...r.value)
+          else anyRejected = true
         }
         if (combined.length > 0) {
           setFolderItems(combined)
@@ -174,7 +176,7 @@ export function CreatePage() {
             }
             return next
           })
-        } else if (localFolderBase()) {
+        } else if (anyRejected && localFolderBase()) {
           setFolderError(
             "Local folder bridge offline — make sure `npm run dev` is running on your Mac (http://127.0.0.1:43123) to load ~/Downloads/reel-videos here.",
           )

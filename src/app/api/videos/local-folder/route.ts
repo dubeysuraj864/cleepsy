@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs"
 import { stat } from "node:fs/promises"
 import path from "node:path"
 
@@ -149,7 +150,8 @@ export async function POST(request: NextRequest) {
           },
         })
         const key = clipKey(user.id, clip.id)
-        await store.putFile(key, item.filePath)
+        // Always stream-copy so the user's original file in ~/Downloads/reel-videos is never moved or deleted.
+        await store.putStream(key, createReadStream(item.filePath))
         await prisma.clip.update({
           where: { id: clip.id },
           data: { outputKey: key, renderedAt: new Date() },
@@ -171,7 +173,8 @@ export async function POST(request: NextRequest) {
           },
         })
         const key = sourceKey(user.id, video.id, ext)
-        await store.putFile(key, item.filePath)
+        // Always stream-copy so the user's original file in ~/Downloads/reel-videos is never moved or deleted.
+        await store.putStream(key, createReadStream(item.filePath))
         await prisma.sourceVideo.update({
           where: { id: video.id },
           data: { sourceKey: key },
