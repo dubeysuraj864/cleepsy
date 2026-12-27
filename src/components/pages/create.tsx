@@ -821,8 +821,9 @@ export function CreatePage() {
                       onChange={(e) => setActiveItem({ ...activeItem, title: e.target.value })}
                     />
                   </div>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">
-                    {folderLabel(activeItem.rootFolder)}/{activeItem.fileName} · {formatMb(activeItem.sizeBytes)}
+                  <p className="font-mono text-[11px] text-muted-foreground break-all">
+                    {folderLabel(activeItem.rootFolder)}/{activeItem.fileName}
+                    <span className="ml-1.5 whitespace-nowrap">· {formatMb(activeItem.sizeBytes)}</span>
                   </p>
                 </div>
               </div>
@@ -854,7 +855,9 @@ export function CreatePage() {
                   <Label>YouTube Privacy</Label>
                   <Select value={activePrivacy} onValueChange={(v) => setActivePrivacy((v as "public" | "private" | "unlisted") || "public")}>
                     <SelectTrigger className="w-full">
-                      <SelectValue />
+                      <SelectValue>
+                        {activePrivacy === "public" ? "Public" : activePrivacy === "unlisted" ? "Unlisted" : "Private"}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="public">Public</SelectItem>
@@ -874,7 +877,7 @@ export function CreatePage() {
               </div>
             </div>
           ) : null}
-          <DialogFooter className="shrink-0 flex-wrap gap-2 border-t border-border bg-card px-6 py-3">
+          <DialogFooter className="mx-0 mb-0 shrink-0 flex-wrap gap-2 border-t border-border bg-muted/40 px-6 py-3">
             <Button variant="outline" disabled={activeBusy} onClick={() => setActiveItem(null)}>
               Cancel
             </Button>
