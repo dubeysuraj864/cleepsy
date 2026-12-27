@@ -54,6 +54,8 @@ type ClipJob = {
   status: string
   progress: number
   message: string
+  nextRunAt?: string | null
+  payloadJson?: string
 }
 
 type Clip = {
@@ -329,6 +331,7 @@ export function LibraryPage() {
           )
           const latestUpload = ytUpload ?? clip.uploads?.[0]
           const activeUploadJob = clip.jobs?.find((j) => j.type === "upload_youtube")
+          const activeIgJob = clip.jobs?.find((j) => j.type === "upload_instagram")
           const activeRenderJob = clip.jobs?.find((j) => j.type === "render_clip")
           const isYtPublished =
             ytUpload?.status === "uploaded" ||
@@ -341,8 +344,30 @@ export function LibraryPage() {
           const isPublished =
             clip.status === "published" || clip.status === "uploaded" || isYtPublished
           const hasScores = SCORE_LABELS.some((item) => clip.scores?.[item.key] !== undefined && clip.scores?.[item.key] !== null)
-          const scheduledIso =
-            ytUpload?.publishAt || ytUpload?.scheduledAt || igUpload?.publishAt || igUpload?.scheduledAt || null
+
+          const ytScheduledIso =
+            ytUpload?.publishAt || ytUpload?.scheduledAt || activeUploadJob?.nextRunAt || null
+          const igScheduledIso =
+            igUpload?.publishAt || igUpload?.scheduledAt || activeIgJob?.nextRunAt || null
+          const ytStatusLabel = isYtPublished
+            ? ytUpload?.status === "scheduled"
+              ? `Scheduled${ytScheduledIso ? ` · ${new Date(ytScheduledIso).toLocaleString()}` : ""}`
+              : "Uploaded"
+            : activeUploadJob
+              ? ytScheduledIso && new Date(ytScheduledIso).getTime() > Date.now() + 60_000
+                ? `Scheduled · ${new Date(ytScheduledIso).toLocaleString()}`
+                : "Uploading / Queued"
+              : "Not uploaded"
+          const igStatusLabel = isIgPublished
+            ? igUpload?.status === "scheduled"
+              ? `Scheduled${igScheduledIso ? ` · ${new Date(igScheduledIso).toLocaleString()}` : ""}`
+              : "Uploaded"
+            : activeIgJob
+              ? igScheduledIso && new Date(igScheduledIso).getTime() > Date.now() + 60_000
+                ? `Scheduled · ${new Date(igScheduledIso).toLocaleString()}`
+                : "Uploading / Queued"
+              : "Not uploaded"
+          const scheduledIso = ytScheduledIso || igScheduledIso || null
           const scheduledLabel = scheduledIso ? new Date(scheduledIso).toLocaleString() : ""
           const isUploading =
             !isPublished &&
@@ -361,16 +386,12 @@ export function LibraryPage() {
                 <div className="flex flex-wrap gap-2">
                   <Badge variant="outline">{clip.status}</Badge>
                   <Badge variant="secondary">{clip.engine}</Badge>
-                  {isYtPublished ? (
-                    <Badge variant="secondary">
-                      {ytUpload?.status === "scheduled" ? "YT scheduled" : "YT published"}
-                    </Badge>
-                  ) : null}
-                  {isIgPublished ? (
-                    <Badge variant="secondary">
-                      {igUpload?.status === "scheduled" ? "IG scheduled" : "IG published"}
-                    </Badge>
-                  ) : null}
+                  <Badge variant={isYtPublished ? "secondary" : activeUploadJob ? "outline" : "outline"} className={isYtPublished ? "border-primary/40 text-primary" : "text-muted-foreground"}>
+                    YT: {ytStatusLabel}
+                  </Badge>
+                  <Badge variant={isIgPublished ? "secondary" : activeIgJob ? "outline" : "outline"} className={isIgPublished ? "border-primary/40 text-primary" : "text-muted-foreground"}>
+                    IG: {igStatusLabel}
+                  </Badge>
                 </div>
               </div>
             </CardHeader>

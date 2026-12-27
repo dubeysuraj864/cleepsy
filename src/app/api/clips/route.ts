@@ -17,8 +17,8 @@ export async function GET(request: NextRequest) {
         jobs: {
           where: { status: { in: ["pending", "running"] } },
           orderBy: { createdAt: "desc" },
-          take: 2,
-          select: { id: true, type: true, status: true, progress: true, message: true },
+          take: 6,
+          select: { id: true, type: true, status: true, progress: true, message: true, nextRunAt: true, payloadJson: true },
         },
       },
     })
