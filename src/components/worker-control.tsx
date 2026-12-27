@@ -5,6 +5,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
+import { localMediaBase } from "@/lib/client/media-url"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -28,6 +29,13 @@ type WorkerStatus = {
   message: string
 }
 
+function bridgeBase(): string {
+  if (typeof window === "undefined") return ""
+  const host = window.location.hostname
+  if (host === "127.0.0.1" || host === "localhost") return ""
+  return localMediaBase()
+}
+
 export function WorkerControl() {
   const [status, setStatus] = useState<WorkerStatus | null>(null)
   const [starting, setStarting] = useState(false)
@@ -35,6 +43,18 @@ export function WorkerControl() {
 
   async function refresh() {
     try {
+      const base = bridgeBase()
+      if (base) {
+        try {
+          const localRes = await fetch(`${base}/api/worker/local`)
+          if (localRes.ok) {
+            setStatus((await localRes.json()) as WorkerStatus)
+            return
+          }
+        } catch {
+          /* fall back to hosted status check */
+        }
+      }
       const next = await api<WorkerStatus>("/api/worker/local")
       setStatus(next)
     } catch {
@@ -43,27 +63,36 @@ export function WorkerControl() {
   }
 
   useEffect(() => {
-    void refresh()
+    const kick = setTimeout(() => void refresh(), 0)
     const id = setInterval(() => void refresh(), 20_000)
-    return () => clearInterval(id)
+    return () => {
+      clearTimeout(kick)
+      clearInterval(id)
+    }
   }, [])
 
   async function startWorker() {
     setStarting(true)
     try {
-      const res = await api<{
+      const base = bridgeBase()
+      const res = base
+        ? await fetch(`${base}/api/worker/local`, { method: "POST" })
+            .then((r) => r.json())
+            .catch(() => api("/api/worker/local", { method: "POST" }))
+        : await api("/api/worker/local", { method: "POST" })
+      const body = res as {
         ok: boolean
         needsInstall?: boolean
         alreadyRunning?: boolean
         started?: boolean
         message: string
         installCommand?: string
-      }>("/api/worker/local", { method: "POST" })
-      if (res.needsInstall) {
+      }
+      if (body.needsInstall) {
         setInstallOpen(true)
         toast.info("Local worker needs to be installed on your Mac.")
-      } else if (res.alreadyRunning || res.started) {
-        toast.success(res.message)
+      } else if (body.alreadyRunning || body.started) {
+        toast.success(body.message)
       }
       await refresh()
     } catch (error) {

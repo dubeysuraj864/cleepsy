@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { CheckCircle2, Clock, FolderOpen, Loader2, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
@@ -149,7 +149,9 @@ export function CreatePage() {
   // Auto-scan the configured local folders on load (silently ignored when running on Vercel serverless).
   useEffect(() => {
     let alive = true
-    setScanningFolder(true)
+    const timer = setTimeout(() => {
+      if (alive) setScanningFolder(true)
+    }, 0)
     Promise.allSettled(
       DEFAULT_FOLDERS.map((dir) =>
         folderApi<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
@@ -187,6 +189,7 @@ export function CreatePage() {
       })
     return () => {
       alive = false
+      clearTimeout(timer)
     }
   }, [])
 
@@ -513,14 +516,9 @@ export function CreatePage() {
     }
   }
 
-  const rootFolders = useMemo(
-    () => Array.from(new Set(folderItems.map((item) => item.rootFolder))),
-    [folderItems],
-  )
-  const visibleItems = useMemo(
-    () => (folderFilter === "all" ? folderItems : folderItems.filter((item) => item.rootFolder === folderFilter)),
-    [folderItems, folderFilter],
-  )
+  const rootFolders = Array.from(new Set(folderItems.map((item) => item.rootFolder)))
+  const visibleItems =
+    folderFilter === "all" ? folderItems : folderItems.filter((item) => item.rootFolder === folderFilter)
   const selectedFolderCount = folderItems.filter((item) => selectedPaths[item.filePath] && !item.alreadyImported).length
 
   return (

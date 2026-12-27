@@ -108,14 +108,14 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
   const [confirmUploadClipId, setConfirmUploadClipId] = useState<string | null>(null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const dirtyIdsRef = useRef<Set<string>>(new Set())
-  const bridgeBaseRef = useRef("")
+  const [bridgeBase, setBridgeBase] = useState("")
+  const [nowMs, setNowMs] = useState(0)
 
   const pollRef = useRef<ReturnType<typeof startAdaptivePoll> | null>(null)
 
   async function clipApi<T>(path: string, init?: RequestInit): Promise<T> {
-    const base = bridgeBaseRef.current
-    if (!base) return api<T>(path, init)
-    const response = await fetch(`${base}${path}`, {
+    if (!bridgeBase) return api<T>(path, init)
+    const response = await fetch(`${bridgeBase}${path}`, {
       ...init,
       headers: { "content-type": "application/json", ...(init?.headers || {}) },
     })
@@ -127,7 +127,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
   async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
       let body = await api<{ clips: Clip[] }>("/api/clips")
-      bridgeBaseRef.current = ""
+      let nextBridgeBase = ""
       // When viewing the hosted Vercel UI with no cloud clips yet, fall back to
       // the local Mac server so imported, scheduled, and uploaded videos appear here too.
       if (body.clips.length === 0 && typeof window !== "undefined") {
@@ -139,7 +139,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
               const localBody = (await res.json()) as { clips?: Clip[] }
               if (Array.isArray(localBody.clips) && localBody.clips.length > 0) {
                 body = { clips: localBody.clips }
-                bridgeBaseRef.current = localMediaBase()
+                nextBridgeBase = localMediaBase()
               }
             }
           } catch {
@@ -147,6 +147,8 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
           }
         }
       }
+      setBridgeBase(nextBridgeBase)
+      setNowMs(Date.now())
       setClips((previous) =>
         body.clips.map((serverClip) => {
           if (!dirtyIdsRef.current.has(serverClip.id)) return serverClip
@@ -256,8 +258,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
     setBusyId(clip.id)
     try {
       await saveMetadata(clip)
-      const base = bridgeBaseRef.current
-      const response = await fetch(`${base}/api/youtube/upload`, {
+      const response = await fetch(`${bridgeBase}/api/youtube/upload`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ clipId: clip.id, confirmPublic }),
@@ -394,7 +395,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
               ? `Scheduled${ytScheduledIso ? ` · ${new Date(ytScheduledIso).toLocaleString()}` : ""}`
               : "Uploaded"
             : activeUploadJob
-              ? ytScheduledIso && new Date(ytScheduledIso).getTime() > Date.now() + 60_000
+              ? ytScheduledIso && new Date(ytScheduledIso).getTime() > nowMs + 60_000
                 ? `Scheduled · ${new Date(ytScheduledIso).toLocaleString()}`
                 : "Uploading / Queued"
               : "Not uploaded"
@@ -403,7 +404,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
               ? `Scheduled${igScheduledIso ? ` · ${new Date(igScheduledIso).toLocaleString()}` : ""}`
               : "Uploaded"
             : activeIgJob
-              ? igScheduledIso && new Date(igScheduledIso).getTime() > Date.now() + 60_000
+              ? igScheduledIso && new Date(igScheduledIso).getTime() > nowMs + 60_000
                 ? `Scheduled · ${new Date(igScheduledIso).toLocaleString()}`
                 : "Uploading / Queued"
               : "Not uploaded"
@@ -521,6 +522,11 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
                     Publishes at: {scheduledLabel}
                   </p>
                 ) : null}
+                {!isIgPublished && !activeIgJob && igUpload?.status === "failed" && igUpload.error ? (
+                  <p className="border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-[11px] text-destructive">
+                    Last Instagram upload failed: {igUpload.error}
+                  </p>
+                ) : null}
                 {!isPublished && !isUploading && latestUpload?.status === "failed" && latestUpload.error ? (
                   <p className="border border-destructive/50 bg-destructive/10 px-3 py-2 font-mono text-[11px] text-destructive">
                     Last upload failed: {latestUpload.error}
@@ -631,7 +637,7 @@ export function LibraryPage({ view = "active" }: { view?: "active" | "completed"
                   {clip.outputKey ? (
                     <>
                       <a
-                        href={`${bridgeBaseRef.current}/api/media/clips/${clip.id}?download=1`}
+                        href={`${bridgeBase}/api/media/clips/${clip.id}?download=1`}
                         download
                         className="inline-flex h-8 items-center gap-1.5 border border-border px-2.5 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
                       >
