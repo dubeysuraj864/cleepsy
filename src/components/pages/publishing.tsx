@@ -44,6 +44,22 @@ type Status = {
   settings: { hasConfirmedFirstPublic: boolean; allowUnattendedPublic: boolean; defaultPrivacy: string }
 }
 
+type InstagramStatus = {
+  connected: boolean
+  accountId: string
+  accountName: string
+  publicMediaReady: boolean
+  uploads: {
+    id: string
+    platform: string
+    status: string
+    title: string
+    error: string
+    youtubeVideoId: string
+    createdAt: string
+  }[]
+}
+
 type Clip = {
   id: string
   title: string
@@ -51,8 +67,30 @@ type Clip = {
   hashtags: string[]
   status: string
   outputKey: string
-  uploads?: { id: string; status: string; youtubeVideoId: string }[]
+  uploads?: { id: string; platform?: string; status: string; youtubeVideoId: string }[]
   jobs?: { id: string; type: string; status: string; progress: number; message: string }[]
+}
+
+function isYoutubeUpload(upload: { platform?: string }) {
+  return !upload.platform || upload.platform === "youtube" || upload.platform === "youtube_studio"
+}
+
+function isInstagramUpload(upload: { platform?: string }) {
+  return upload.platform === "instagram" || upload.platform === "instagram_manual"
+}
+
+function formatIgCaption(title: string, description: string, hashtags: string[]) {
+  const cleanTags = Array.from(
+    new Set(
+      hashtags
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+        .map((tag) => (tag.startsWith("#") ? tag : `#${tag.replace(/^#+/, "")}`)),
+    ),
+  )
+    .filter((tag) => tag.toLowerCase() !== "#shorts")
+    .slice(0, 30)
+  return [title.trim(), description.trim(), cleanTags.join(" ")].filter(Boolean).join("\n\n").slice(0, 2200)
 }
 
 const PRIVACY_LABEL: Record<string, string> = {
@@ -63,6 +101,11 @@ const PRIVACY_LABEL: Record<string, string> = {
 
 export function PublishingPage() {
   const [status, setStatus] = useState<Status | null>(null)
+  const [igStatus, setIgStatus] = useState<InstagramStatus | null>(null)
+  const [igDialogOpen, setIgDialogOpen] = useState(false)
+  const [igAccountId, setIgAccountId] = useState(process.env.NEXT_PUBLIC_INSTAGRAM_ACCOUNT_ID || "")
+  const [igAccessToken, setIgAccessToken] = useState("")
+  const [savingIg, setSavingIg] = useState(false)
   const [clips, setClips] = useState<Clip[]>([])
   const [error, setError] = useState("")
   const [connectError, setConnectError] = useState("")
@@ -74,7 +117,9 @@ export function PublishingPage() {
   const [editingClip, setEditingClip] = useState<Clip | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [uploadingClipId, setUploadingClipId] = useState<string | null>(null)
+  const [postingIgClipId, setPostingIgClipId] = useState<string | null>(null)
   const [manualClip, setManualClip] = useState<Clip | null>(null)
+  const [manualPlatform, setManualPlatform] = useState<"youtube" | "instagram">("youtube")
   const [manualYoutubeUrl, setManualYoutubeUrl] = useState("")
   const [savingManual, setSavingManual] = useState(false)
 
@@ -82,18 +127,24 @@ export function PublishingPage() {
 
   async function load(): Promise<{ active: boolean; ok: boolean }> {
     try {
-      const [next, library] = await Promise.all([
+      const [next, ig, library] = await Promise.all([
         api<Status>("/api/youtube/status"),
+        api<InstagramStatus>("/api/instagram/status").catch(() => null),
         api<{ clips: Clip[] }>("/api/clips?status=approved"),
       ])
       setStatus(next)
+      setIgStatus(ig)
       setPrivacy(next.settings.defaultPrivacy || "private")
       setClips(
         library.clips.filter((clip) => {
           if (!clip.outputKey) return false
-          const latest = clip.uploads?.[0]
-          if (latest?.youtubeVideoId || latest?.status === "uploaded" || latest?.status === "scheduled") return false
-          return true
+          const ytDone = clip.uploads?.some(
+            (u) => isYoutubeUpload(u) && (u.youtubeVideoId || u.status === "uploaded" || u.status === "scheduled"),
+          )
+          const igDone = clip.uploads?.some(
+            (u) => isInstagramUpload(u) && (u.youtubeVideoId || u.status === "uploaded" || u.status === "scheduled"),
+          )
+          return !(ytDone && igDone)
         }),
       )
       setError("")
@@ -236,11 +287,16 @@ export function PublishingPage() {
       await api(`/api/clips/${manualClip.id}/manual-publish`, {
         method: "POST",
         body: JSON.stringify({
+          platform: manualPlatform === "instagram" ? "instagram_manual" : "youtube_studio",
           youtubeUrl: manualYoutubeUrl.trim(),
           privacy,
         }),
       })
-      toast.success("Marked as uploaded via YouTube Studio")
+      toast.success(
+        manualPlatform === "instagram"
+          ? "Marked as posted on Instagram"
+          : "Marked as uploaded via YouTube Studio",
+      )
       setManualClip(null)
       setManualYoutubeUrl("")
       await load()
@@ -248,6 +304,49 @@ export function PublishingPage() {
       toast.error(reason instanceof Error ? reason.message : "Could not mark uploaded")
     } finally {
       setSavingManual(false)
+    }
+  }
+
+  async function connectInstagram() {
+    setSavingIg(true)
+    try {
+      const res = await api<{ accountName: string }>("/api/instagram/connect", {
+        method: "POST",
+        body: JSON.stringify({ accountId: igAccountId.trim(), accessToken: igAccessToken.trim() }),
+      })
+      toast.success(`Instagram connected (${res.accountName})`)
+      setIgDialogOpen(false)
+      setIgAccessToken("")
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Could not connect Instagram")
+    } finally {
+      setSavingIg(false)
+    }
+  }
+
+  async function postInstagram(clipId: string) {
+    setPostingIgClipId(clipId)
+    try {
+      const when = uploadMode === "schedule" ? scheduleAt : ""
+      if (uploadMode === "schedule" && !when) {
+        toast.error("Pick a date and time to schedule, or switch to Upload now.")
+        return
+      }
+      await api("/api/instagram/upload", {
+        method: "POST",
+        body: JSON.stringify({
+          clipId,
+          scheduleAt: when ? new Date(when).toISOString() : null,
+          shareToFeed: true,
+        }),
+      })
+      toast.success(when ? "Instagram Reel scheduled" : "Instagram Reel queued")
+      await load()
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : "Instagram upload failed")
+    } finally {
+      setPostingIgClipId(null)
     }
   }
 
@@ -320,6 +419,48 @@ export function PublishingPage() {
       </Card>
       <Card>
         <CardHeader className="border-b border-border pb-3">
+          <CardTitle>{igStatus?.connected ? `Instagram · ${igStatus.accountName}` : "Instagram is not connected"}</CardTitle>
+          <CardDescription>
+            Publish Reels automatically with your Instagram Business or Creator account (Meta Graph API), or copy the formatted caption and post manually.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {!igStatus?.publicMediaReady ? (
+            <p className="text-xs text-muted-foreground">
+              Note: Automatic Instagram Graph API uploads require a public video URL (e.g. R2 or Blob storage). On local storage, use Copy IG caption + MP4 + Mark posted on Instagram.
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            {!igStatus?.connected ? (
+              <Button variant="outline" onClick={() => setIgDialogOpen(true)}>
+                Connect Instagram
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await api("/api/instagram/disconnect", { method: "POST" })
+                  toast.success("Instagram disconnected")
+                  await load()
+                }}
+              >
+                Disconnect Instagram
+              </Button>
+            )}
+            <a
+              href="https://www.instagram.com/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 border border-border px-3 font-mono text-[11px] font-semibold tracking-[0.06em] uppercase hover:border-foreground/50"
+            >
+              Open Instagram
+              <ExternalLink className="size-3.5" />
+            </a>
+          </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader className="border-b border-border pb-3">
           <CardTitle>Approved clips</CardTitle>
           <CardDescription>Public uploads ask the first time, even if you came here on purpose.</CardDescription>
         </CardHeader>
@@ -385,15 +526,33 @@ export function PublishingPage() {
           {clips.length === 0 && <p className="text-sm text-muted-foreground">Approve a rendered clip in the library first.</p>}
           {clips.map((clip) => {
             const uploadJob = clip.jobs?.find((j) => j.type === "upload_youtube")
+            const igJob = clip.jobs?.find((j) => j.type === "upload_instagram")
+            const ytUpload = clip.uploads?.find((u) => isYoutubeUpload(u))
+            const igUpload = clip.uploads?.find((u) => isInstagramUpload(u))
+            const ytDone = Boolean(
+              ytUpload && (ytUpload.youtubeVideoId || ytUpload.status === "uploaded" || ytUpload.status === "scheduled"),
+            )
+            const igDone = Boolean(
+              igUpload && (igUpload.youtubeVideoId || igUpload.status === "uploaded" || igUpload.status === "scheduled"),
+            )
             const isUploading =
               uploadingClipId === clip.id ||
-              clip.uploads?.[0]?.status === "pending" ||
-              clip.uploads?.[0]?.status === "uploading" ||
+              ytUpload?.status === "pending" ||
+              ytUpload?.status === "uploading" ||
               Boolean(uploadJob)
+            const isPostingIg =
+              postingIgClipId === clip.id ||
+              igUpload?.status === "pending" ||
+              igUpload?.status === "uploading" ||
+              Boolean(igJob)
             return (
               <div key={clip.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{clip.title}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-medium">{clip.title}</p>
+                    {ytDone ? <Badge variant="secondary">YouTube done</Badge> : null}
+                    {igDone ? <Badge variant="secondary">Instagram done</Badge> : null}
+                  </div>
                   {clip.description ? (
                     <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{clip.description}</p>
                   ) : null}
@@ -425,47 +584,94 @@ export function PublishingPage() {
                     onClick={() => void copyText(formatStudioDescription(clip.description, clip.hashtags), "Description")}
                   >
                     <Copy className="size-3.5" />
-                    Description
+                    YT Desc
                   </Button>
                   <Button
                     size="sm"
-                    variant="secondary"
-                    disabled={isUploading}
-                    onClick={() => {
-                      setManualYoutubeUrl("")
-                      setManualClip(clip)
-                    }}
+                    variant="outline"
+                    onClick={() => void copyText(formatIgCaption(clip.title, clip.description, clip.hashtags), "Instagram caption")}
                   >
-                    <Check className="size-3.5" />
-                    Mark uploaded
+                    <Copy className="size-3.5" />
+                    IG Caption
                   </Button>
-                  <Button
-                    size="sm"
-                    disabled={
-                      isUploading ||
-                      (uploadMode === "schedule" && !scheduleAt) ||
-                      (uploadMode === "now" && uploadsLeftToday === 0)
-                    }
-                    title={
-                      uploadMode === "now" && uploadsLeftToday === 0
-                        ? "Daily YouTube API quota reached. Download MP4 to upload free in YouTube Studio, or schedule for tomorrow."
-                        : undefined
-                    }
-                    onClick={() => askUpload(clip.id)}
-                  >
-                    {isUploading ? (
-                      <>
-                        <Loader2 className="size-3.5 animate-spin" />
-                        {uploadJob?.progress ? `Uploading (${uploadJob.progress}%)…` : "Uploading…"}
-                      </>
-                    ) : uploadMode === "schedule" ? (
-                      "Schedule upload"
-                    ) : uploadsLeftToday === 0 ? (
-                      "API quota full"
-                    ) : (
-                      "Upload now"
-                    )}
-                  </Button>
+                  {!ytDone ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isUploading}
+                      onClick={() => {
+                        setManualPlatform("youtube")
+                        setManualYoutubeUrl("")
+                        setManualClip(clip)
+                      }}
+                    >
+                      <Check className="size-3.5" />
+                      Mark YT
+                    </Button>
+                  ) : null}
+                  {!igDone ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isPostingIg}
+                      onClick={() => {
+                        setManualPlatform("instagram")
+                        setManualYoutubeUrl("")
+                        setManualClip(clip)
+                      }}
+                    >
+                      <Check className="size-3.5" />
+                      Mark IG
+                    </Button>
+                  ) : null}
+                  {igStatus?.connected && !igDone ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPostingIg || (uploadMode === "schedule" && !scheduleAt)}
+                      onClick={() => void postInstagram(clip.id)}
+                    >
+                      {isPostingIg ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Posting IG…
+                        </>
+                      ) : uploadMode === "schedule" ? (
+                        "Schedule IG"
+                      ) : (
+                        "Post to IG"
+                      )}
+                    </Button>
+                  ) : null}
+                  {!ytDone ? (
+                    <Button
+                      size="sm"
+                      disabled={
+                        isUploading ||
+                        (uploadMode === "schedule" && !scheduleAt) ||
+                        (uploadMode === "now" && uploadsLeftToday === 0)
+                      }
+                      title={
+                        uploadMode === "now" && uploadsLeftToday === 0
+                          ? "Daily YouTube API quota reached. Download MP4 to upload free in YouTube Studio, or schedule for tomorrow."
+                          : undefined
+                      }
+                      onClick={() => askUpload(clip.id)}
+                    >
+                      {isUploading ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          {uploadJob?.progress ? `Uploading (${uploadJob.progress}%)…` : "Uploading…"}
+                        </>
+                      ) : uploadMode === "schedule" ? (
+                        "Schedule YT"
+                      ) : uploadsLeftToday === 0 ? (
+                        "API quota full"
+                      ) : (
+                        "Upload YT"
+                      )}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             )
@@ -483,7 +689,13 @@ export function PublishingPage() {
               <div>
                 <p className="font-medium">{upload.title}</p>
                 <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                  {upload.platform === "youtube_studio" ? "YouTube Studio · " : ""}
+                  {upload.platform === "youtube_studio"
+                    ? "YouTube Studio · "
+                    : upload.platform === "instagram"
+                      ? "Instagram · "
+                      : upload.platform === "instagram_manual"
+                        ? "Instagram (manual) · "
+                        : "YouTube · "}
                   {upload.privacy}
                   {upload.youtubeVideoId ? ` · ${upload.youtubeVideoId}` : ""}
                   {upload.error ? ` · ${upload.error}` : ""}
@@ -544,19 +756,31 @@ export function PublishingPage() {
       <Dialog open={manualClip !== null} onOpenChange={(open) => !open && setManualClip(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Mark uploaded via YouTube Studio</DialogTitle>
+            <DialogTitle>
+              {manualPlatform === "instagram" ? "Mark posted on Instagram" : "Mark uploaded via YouTube Studio"}
+            </DialogTitle>
             <DialogDescription>
-              Uploading in YouTube Studio uses 0 API quota. Record it here so this clip moves out of your upload queue.
+              {manualPlatform === "instagram"
+                ? "Record this Reel as posted on Instagram so it clears from your Instagram queue."
+                : "Uploading in YouTube Studio uses 0 API quota. Record it here so this clip moves out of your YouTube queue."}
             </DialogDescription>
           </DialogHeader>
           {manualClip ? (
             <div className="space-y-3">
               <p className="text-sm font-medium">{manualClip.title}</p>
               <div className="space-y-1.5">
-                <Label htmlFor="manual-youtube-url">YouTube Short URL or video ID (optional)</Label>
+                <Label htmlFor="manual-youtube-url">
+                  {manualPlatform === "instagram"
+                    ? "Instagram Reel URL or ID (optional)"
+                    : "YouTube Short URL or video ID (optional)"}
+                </Label>
                 <Input
                   id="manual-youtube-url"
-                  placeholder="https://youtube.com/shorts/... or leave blank"
+                  placeholder={
+                    manualPlatform === "instagram"
+                      ? "https://www.instagram.com/reel/... or leave blank"
+                      : "https://youtube.com/shorts/... or leave blank"
+                  }
                   value={manualYoutubeUrl}
                   onChange={(event) => setManualYoutubeUrl(event.target.value)}
                 />
@@ -566,7 +790,47 @@ export function PublishingPage() {
           <DialogFooter>
             <Button variant="outline" disabled={savingManual} onClick={() => setManualClip(null)}>Cancel</Button>
             <Button disabled={savingManual} onClick={() => void markManualUpload()}>
-              {savingManual ? "Saving…" : "Confirm uploaded"}
+              {savingManual ? "Saving…" : manualPlatform === "instagram" ? "Confirm posted" : "Confirm uploaded"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={igDialogOpen} onOpenChange={setIgDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Connect Instagram</DialogTitle>
+            <DialogDescription>
+              Enter your Instagram Business or Creator Account ID and a Meta Graph API User Access Token with <code>instagram_basic</code> and <code>instagram_content_publish</code> permissions. Your token is encrypted before saving.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-account-id">Instagram Account ID</Label>
+              <Input
+                id="ig-account-id"
+                placeholder="17841400000000000"
+                value={igAccountId}
+                onChange={(event) => setIgAccountId(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ig-access-token">Meta Graph API Access Token</Label>
+              <Input
+                id="ig-access-token"
+                type="password"
+                placeholder="EAA..."
+                value={igAccessToken}
+                onChange={(event) => setIgAccessToken(event.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={savingIg} onClick={() => setIgDialogOpen(false)}>Cancel</Button>
+            <Button
+              disabled={savingIg || !igAccountId.trim() || !igAccessToken.trim()}
+              onClick={() => void connectInstagram()}
+            >
+              {savingIg ? "Verifying…" : "Connect Instagram"}
             </Button>
           </DialogFooter>
         </DialogContent>

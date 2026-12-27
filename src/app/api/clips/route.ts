@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
       include: {
         sourceVideo: true,
-        uploads: { orderBy: { createdAt: "desc" }, take: 1 },
+        uploads: { orderBy: { createdAt: "desc" }, take: 10 },
         jobs: {
           where: { status: { in: ["pending", "running"] } },
           orderBy: { createdAt: "desc" },

@@ -1,12 +1,14 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { CheckCircle2, FolderOpen, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import { api } from "@/components/format"
 import { startAdaptivePoll } from "@/lib/client/poll"
 import { uploadSourceVideo } from "@/lib/client/upload-video"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -14,11 +16,34 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
 const PERMISSION = "I own this video or have permission to reuse it. Cleepsy will not try to bypass DRM or access controls."
+const DEFAULT_FOLDERS = ["~/Downloads/lostsecrets.ai", "~/Downloads/output-old"]
 
 type Job = { id: string; status: string; progress: number; message: string; error: string; type: string; sourceVideoId?: string | null }
+type FolderItem = {
+  filePath: string
+  fileName: string
+  folderName: string
+  sizeBytes: number
+  title: string
+  description: string
+  hashtags: string[]
+  captionPath: string | null
+  coverPath: string | null
+  alreadyImported: boolean
+  rootFolder: string
+}
 
 const SOURCE_JOBS = new Set(["import_youtube", "process_video"])
 const ACTIVE = new Set(["pending", "running"])
+
+function formatMb(bytes: number) {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function folderLabel(rawPath: string) {
+  const parts = rawPath.replace(/\/+$/, "").split("/")
+  return parts[parts.length - 1] || rawPath
+}
 
 export function CreatePage() {
   const [url, setUrl] = useState("")
@@ -33,8 +58,18 @@ export function CreatePage() {
   const [styleId, setStyleId] = useState("")
   const [title, setTitle] = useState("")
 
-  // Work runs on the server, so after a refresh, a new tab or signing in again,
-  // pick up the video that is still downloading or being processed.
+  // Local folder auto-import & grid state
+  const [folderPath, setFolderPath] = useState(DEFAULT_FOLDERS[0])
+  const [folderItems, setFolderItems] = useState<FolderItem[]>([])
+  const [folderFilter, setFolderFilter] = useState<string>("all")
+  const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({})
+  const [folderMode, setFolderMode] = useState<"ready" | "clip">("ready")
+  const [autoApproveFolder, setAutoApproveFolder] = useState(true)
+  const [allowedFolder, setAllowedFolder] = useState(false)
+  const [scanningFolder, setScanningFolder] = useState(false)
+  const [importingFolder, setImportingFolder] = useState(false)
+  const [folderError, setFolderError] = useState("")
+
   useEffect(() => {
     let alive = true
     api<{ jobs: Job[] }>("/api/jobs")
@@ -59,8 +94,45 @@ export function CreatePage() {
       .catch(() => setStyleId("none"))
   }, [])
 
+  // Auto-scan the configured local folders on load (silently ignored when running on Vercel serverless).
   useEffect(() => {
-    // A finished download hands over to processing, so keep watching the video until that starts.
+    let alive = true
+    setScanningFolder(true)
+    Promise.allSettled(
+      DEFAULT_FOLDERS.map((dir) =>
+        api<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
+          `/api/videos/local-folder?path=${encodeURIComponent(dir)}`,
+        ).then((res) => res.items.map((item) => ({ ...item, rootFolder: res.folderPath }))),
+      ),
+    )
+      .then((results) => {
+        if (!alive) return
+        const combined: FolderItem[] = []
+        for (const r of results) {
+          if (r.status === "fulfilled") combined.push(...r.value)
+        }
+        if (combined.length > 0) {
+          setFolderItems(combined)
+          setSelectedPaths((prev) => {
+            const next = { ...prev }
+            for (const item of combined) {
+              if (!item.alreadyImported && !(item.filePath in next)) {
+                next[item.filePath] = false
+              }
+            }
+            return next
+          })
+        }
+      })
+      .finally(() => {
+        if (alive) setScanningFolder(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
     const handingOver = job?.type === "import_youtube" && job.status === "succeeded"
     if (!job || job.id === "uploading" || (!ACTIVE.has(job.status) && !handingOver)) return
     const poll = startAdaptivePoll(
@@ -135,6 +207,89 @@ export function CreatePage() {
     }
   }
 
+  async function scanFolder(overridePath?: string) {
+    const target = (overridePath ?? folderPath).trim()
+    if (!target) return
+    setScanningFolder(true)
+    setFolderError("")
+    try {
+      const body = await api<{ folderPath: string; items: Omit<FolderItem, "rootFolder">[] }>(
+        `/api/videos/local-folder?path=${encodeURIComponent(target)}`,
+      )
+      setFolderPath(body.folderPath)
+      const incoming = body.items.map((item) => ({ ...item, rootFolder: body.folderPath }))
+      setFolderItems((prev) => {
+        const others = prev.filter((item) => item.rootFolder !== body.folderPath)
+        return [...others, ...incoming]
+      })
+      setFolderFilter(body.folderPath)
+      if (incoming.length === 0) toast.info("No video files found in that folder.")
+      else toast.success(`Loaded ${incoming.length} video${incoming.length === 1 ? "" : "s"} from ${folderLabel(body.folderPath)}`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not scan folder"
+      setFolderError(message)
+      toast.error(message)
+    } finally {
+      setScanningFolder(false)
+    }
+  }
+
+  async function importFolder() {
+    const chosen = folderItems.filter((item) => selectedPaths[item.filePath] && !item.alreadyImported)
+    if (chosen.length === 0) {
+      toast.error("Select at least one video to import.")
+      return
+    }
+    setImportingFolder(true)
+    try {
+      // Group selected items by rootFolder so each API call stays scoped cleanly.
+      const byRoot = new Map<string, string[]>()
+      for (const item of chosen) {
+        const list = byRoot.get(item.rootFolder) ?? []
+        list.push(item.filePath)
+        byRoot.set(item.rootFolder, list)
+      }
+      let totalCount = 0
+      for (const [root, filePaths] of byRoot.entries()) {
+        const body = await api<{ count: number; mode: string }>("/api/videos/local-folder", {
+          method: "POST",
+          body: JSON.stringify({
+            folderPath: root,
+            filePaths,
+            mode: folderMode,
+            autoApprove: autoApproveFolder,
+            permissionConfirmed: allowedFolder,
+            styleId: styleId || "none",
+          }),
+        })
+        totalCount += body.count
+      }
+      toast.success(
+        folderMode === "ready"
+          ? `Imported ${totalCount} ready-to-publish video${totalCount === 1 ? "" : "s"} → open Publishing to post!`
+          : `Queued ${totalCount} video${totalCount === 1 ? "" : "s"} for clipping`,
+      )
+      setFolderItems((prev) =>
+        prev.map((item) => (selectedPaths[item.filePath] ? { ...item, alreadyImported: true } : item)),
+      )
+      setSelectedPaths({})
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Folder import failed")
+    } finally {
+      setImportingFolder(false)
+    }
+  }
+
+  const rootFolders = useMemo(
+    () => Array.from(new Set(folderItems.map((item) => item.rootFolder))),
+    [folderItems],
+  )
+  const visibleItems = useMemo(
+    () => (folderFilter === "all" ? folderItems : folderItems.filter((item) => item.rootFolder === folderFilter)),
+    [folderItems, folderFilter],
+  )
+  const selectedFolderCount = folderItems.filter((item) => selectedPaths[item.filePath] && !item.alreadyImported).length
+
   return (
     <div className="animate-rise space-y-6">
       <header className="border-b border-border pb-4">
@@ -145,9 +300,245 @@ export function CreatePage() {
           Create clips
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-          Paste a YouTube link you are allowed to reuse, or choose a file already on your device. Cleepsy will not try to get around a private, age-gated, or protected video.
+          Paste a YouTube link you are allowed to reuse, upload a file, or pick ready-to-publish videos straight from your local folders below.
         </p>
       </header>
+
+      <Card>
+        <CardHeader className="border-b border-border pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <FolderOpen className="size-4" />
+                Local folders
+              </CardTitle>
+              <CardDescription>
+                Auto-loaded grid from your local folders (reads companion <code>caption.txt</code> and <code>cover.png</code>). Select videos to import and post.
+              </CardDescription>
+            </div>
+            {folderItems.length > 0 ? (
+              <Badge variant="outline" className="font-mono">
+                {folderItems.length} videos found
+              </Badge>
+            ) : null}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              value={folderPath}
+              onChange={(event) => setFolderPath(event.target.value)}
+              placeholder="~/Downloads/lostsecrets.ai"
+              className="flex-1 font-mono text-xs"
+            />
+            <Button variant="outline" disabled={scanningFolder || !folderPath.trim()} onClick={() => void scanFolder()}>
+              {scanningFolder ? <Loader2 className="size-4 animate-spin" /> : null}
+              Scan folder
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>Quick select:</span>
+            {DEFAULT_FOLDERS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => void scanFolder(preset)}
+                className="cursor-pointer border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] hover:border-foreground/50 hover:text-foreground"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          {folderError ? (
+            <p className="border border-destructive bg-destructive/10 px-3 py-2 font-mono text-xs text-destructive">
+              {folderError}
+            </p>
+          ) : null}
+
+          {folderItems.length > 0 ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-muted/30 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFolderFilter("all")}
+                    className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${
+                      folderFilter === "all" ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    All ({folderItems.length})
+                  </button>
+                  {rootFolders.map((root) => {
+                    const count = folderItems.filter((item) => item.rootFolder === root).length
+                    return (
+                      <button
+                        key={root}
+                        type="button"
+                        onClick={() => setFolderFilter(root)}
+                        className={`cursor-pointer border px-2 py-1 font-mono text-[11px] ${
+                          folderFilter === root ? "border-foreground bg-primary text-primary-foreground" : "border-border text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {folderLabel(root)} ({count})
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const next = { ...selectedPaths }
+                      for (const item of visibleItems) {
+                        if (!item.alreadyImported) next[item.filePath] = true
+                      }
+                      setSelectedPaths(next)
+                    }}
+                  >
+                    Select visible
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSelectedPaths({})}>
+                    Clear
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-muted/20 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="folder-mode"
+                      checked={folderMode === "ready"}
+                      onChange={() => setFolderMode("ready")}
+                    />
+                    Ready to publish (skip clipping)
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="folder-mode"
+                      checked={folderMode === "clip"}
+                      onChange={() => setFolderMode("clip")}
+                    />
+                    Find highlights &amp; clip
+                  </label>
+                </div>
+                {folderMode === "ready" ? (
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <Checkbox
+                      checked={autoApproveFolder}
+                      onCheckedChange={(checked) => setAutoApproveFolder(checked === true)}
+                    />
+                    <span>Auto-approve for Publishing</span>
+                  </label>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {visibleItems.map((item) => {
+                  const isSelected = Boolean(selectedPaths[item.filePath])
+                  return (
+                    <div
+                      key={item.filePath}
+                      onClick={() => {
+                        if (item.alreadyImported) return
+                        setSelectedPaths((prev) => ({ ...prev, [item.filePath]: !prev[item.filePath] }))
+                      }}
+                      className={`group relative flex flex-col overflow-hidden border transition-colors ${
+                        item.alreadyImported
+                          ? "border-border bg-muted/30 opacity-70"
+                          : isSelected
+                            ? "cursor-pointer border-primary bg-primary/5 ring-1 ring-primary"
+                            : "cursor-pointer border-border bg-card hover:border-foreground/50"
+                      }`}
+                    >
+                      <div className="relative aspect-[9/16] w-full overflow-hidden bg-muted">
+                        {item.coverPath ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={`/api/videos/local-folder/cover?path=${encodeURIComponent(item.coverPath)}`}
+                            alt={item.title}
+                            loading="lazy"
+                            className="size-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex size-full items-center justify-center p-2 text-center font-mono text-[10px] text-muted-foreground">
+                            {item.fileName}
+                          </div>
+                        )}
+                        <div className="absolute top-2 left-2 flex items-center gap-1">
+                          {item.alreadyImported ? (
+                            <Badge variant="secondary" className="gap-1 bg-background/90 font-mono text-[10px]">
+                              <CheckCircle2 className="size-3" />
+                              Imported
+                            </Badge>
+                          ) : (
+                            <Checkbox
+                              checked={isSelected}
+                              className="bg-background/90"
+                              onClick={(event) => event.stopPropagation()}
+                              onCheckedChange={(checked) =>
+                                setSelectedPaths((prev) => ({ ...prev, [item.filePath]: checked === true }))
+                              }
+                            />
+                          )}
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className="absolute right-2 bottom-2 bg-background/85 font-mono text-[9.5px]"
+                        >
+                          {formatMb(item.sizeBytes)}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-1 flex-col justify-between gap-1.5 p-2.5">
+                        <p className="line-clamp-2 text-xs font-medium leading-snug">{item.title}</p>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="truncate font-mono text-[10px] text-muted-foreground">
+                            {folderLabel(item.rootFolder)}
+                          </span>
+                          {item.captionPath ? (
+                            <Badge variant="outline" className="px-1 py-0 font-mono text-[9px]">
+                              caption
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <Label className="items-start gap-3 border border-border bg-muted/40 p-3">
+                <Checkbox
+                  checked={allowedFolder}
+                  onCheckedChange={(checked) => setAllowedFolder(checked === true)}
+                />
+                <span className="text-xs leading-5 font-normal text-foreground/85">{PERMISSION}</span>
+              </Label>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  disabled={importingFolder || !allowedFolder || selectedFolderCount === 0}
+                  onClick={() => void importFolder()}
+                >
+                  {importingFolder ? <Loader2 className="size-4 animate-spin" /> : null}
+                  {folderMode === "ready"
+                    ? `Import ${selectedFolderCount} ready video${selectedFolderCount === 1 ? "" : "s"}`
+                    : `Queue ${selectedFolderCount} video${selectedFolderCount === 1 ? "" : "s"}`}
+                </Button>
+                <Link
+                  href="/publishing"
+                  className="font-mono text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                >
+                  Open Publishing queue →
+                </Link>
+              </div>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
       <section className="flex flex-wrap items-center gap-x-4 gap-y-2 border border-border bg-card px-4 py-3">
         <label htmlFor="style-pick" className="text-sm font-medium">
           Edit like
@@ -174,6 +565,7 @@ export function CreatePage() {
           {styles.length === 0 ? "Create a style" : "Manage styles"}
         </Link>
       </section>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader className="border-b border-border pb-3">
@@ -208,6 +600,7 @@ export function CreatePage() {
           </CardContent>
         </Card>
       </div>
+
       <Card>
         <CardHeader className="border-b border-border pb-3">
           <CardTitle>Job</CardTitle>

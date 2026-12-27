@@ -48,6 +48,12 @@ import { getSettings } from "../settings/store"
 import { resolveWhisperBinary, resolveWhisperModel, transcribeWav } from "../whisper/whisper"
 import { hasUserDrive } from "../youtube/google"
 import {
+  formatInstagramCaption,
+  getInstagramCredentials,
+  INSTAGRAM_PLATFORM,
+  publishInstagramReel,
+} from "../instagram/service"
+import {
   assertPublicAllowed,
   clipIdempotencyKey,
   nextOccurrence,
@@ -675,20 +681,113 @@ async function scanUserSchedule(db: PrismaClient, userId: string) {
   slot.setHours(hours || 0, minutes || 0, 0, 0)
   const today = quotaDay(now)
   if (now.getTime() < slot.getTime() || settings.lastAutoPublishDay === today) return
-  const clips = await db.clip.findMany({ where: { userId, status: "approved" } })
+  const [clips, igCreds] = await Promise.all([
+    db.clip.findMany({ where: { userId, status: "approved", outputKey: { not: "" } } }),
+    db.platformConnection.findUnique({ where: { userId_platform: { userId, platform: INSTAGRAM_PLATFORM } } }),
+  ])
   for (const clip of clips) {
-    const existing = await db.upload.findFirst({
-      where: { clipId: clip.id, OR: [{ youtubeVideoId: { not: "" } }, { status: { in: ["uploading", "uploaded", "scheduled"] } }] },
+    const existingYt = await db.upload.findFirst({
+      where: {
+        clipId: clip.id,
+        platform: { in: ["youtube", "youtube_studio"] },
+        OR: [{ youtubeVideoId: { not: "" } }, { status: { in: ["uploading", "uploaded", "scheduled"] } }],
+      },
     })
-    if (existing) continue
-    await enqueueJob(db, {
-      type: "upload_youtube",
-      userId,
-      clipId: clip.id,
-      sourceVideoId: clip.sourceVideoId,
-      unique: true,
-      payload: { privacy: settings.defaultPrivacy, scheduleAt: null, confirmPublic: false },
-    })
+    if (!existingYt) {
+      await enqueueJob(db, {
+        type: "upload_youtube",
+        userId,
+        clipId: clip.id,
+        sourceVideoId: clip.sourceVideoId,
+        unique: true,
+        payload: { privacy: settings.defaultPrivacy, scheduleAt: null, confirmPublic: false },
+      })
+    }
+    if (igCreds?.accountId) {
+      const existingIg = await db.upload.findFirst({
+        where: {
+          clipId: clip.id,
+          platform: { in: [INSTAGRAM_PLATFORM, "instagram_manual"] },
+          status: { in: ["uploading", "uploaded", "scheduled"] },
+        },
+      })
+      if (!existingIg) {
+        await enqueueJob(db, {
+          type: "upload_instagram",
+          userId,
+          clipId: clip.id,
+          sourceVideoId: clip.sourceVideoId,
+          unique: true,
+          payload: { scheduleAt: null, shareToFeed: true },
+        })
+      }
+    }
   }
   await db.userSetting.update({ where: { userId }, data: { lastAutoPublishDay: today } })
+}
+
+export async function runInstagramUpload(db: PrismaClient, job: Job) {
+  const payload = JSON.parse(job.payloadJson || "{}") as {
+    scheduleAt?: string | null
+    shareToFeed?: boolean
+  }
+  const clip = await db.clip.findUnique({ where: { id: job.clipId || "" } })
+  if (!clip?.outputKey) throw new PermanentError("Render or import the clip before posting to Instagram.")
+
+  const creds = await getInstagramCredentials(db, clip.userId)
+  if (!creds) throw new PermanentError("Connect Instagram before publishing.")
+
+  const idempotencyKey = `ig:${clip.id}`
+  const existing = await db.upload.findUnique({ where: { idempotencyKey } })
+  if (existing && (existing.status === "uploaded" || existing.youtubeVideoId)) {
+    return { mediaId: existing.youtubeVideoId, skipped: true }
+  }
+
+  const { store } = await storageContext(db, clip.userId)
+  const signedUrl = store.kind === "local" ? null : await store.signedUrl(clip.outputKey).catch(() => null)
+  if (!signedUrl) {
+    throw new PermanentError(
+      "Instagram Graph API requires a publicly reachable video URL (e.g., configure R2/Blob storage). You can also download the MP4, copy the IG caption, and mark it posted manually on Publishing.",
+    )
+  }
+
+  const hashtags = JSON.parse(clip.hashtagsJson || "[]") as string[]
+  const caption = formatInstagramCaption(clip.title, clip.description, hashtags)
+  const row = existing
+    ? await db.upload.update({ where: { id: existing.id }, data: { status: "uploading", error: "" } })
+    : await db.upload.create({
+        data: {
+          userId: clip.userId,
+          clipId: clip.id,
+          platform: INSTAGRAM_PLATFORM,
+          idempotencyKey,
+          privacy: "public",
+          title: clip.title.slice(0, 100),
+          description: caption,
+          tagsJson: JSON.stringify(hashtags),
+          scheduledAt: payload.scheduleAt ? new Date(payload.scheduleAt) : null,
+          status: "uploading",
+          quotaUnits: 0,
+        },
+      })
+
+  await updateJobProgress(db, job.id, 40, "Publishing Reel to Instagram")
+  try {
+    const result = await publishInstagramReel({
+      accountId: creds.accountId,
+      accessToken: creds.accessToken,
+      videoUrl: signedUrl,
+      caption,
+      shareToFeed: payload.shareToFeed !== false,
+    })
+    await db.upload.update({
+      where: { id: row.id },
+      data: { youtubeVideoId: result.mediaId, status: "uploaded", error: "" },
+    })
+    return { mediaId: result.mediaId, skipped: false }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    await db.upload.update({ where: { id: row.id }, data: { status: "failed", error: message.slice(0, 500) } })
+    throw error
+  }
 }

@@ -25,6 +25,7 @@ export async function POST(request: NextRequest) {
     const existingUpload = await prisma.upload.findFirst({
       where: {
         clipId: clip.id,
+        platform: { in: ["youtube", "youtube_studio"] },
         OR: [{ youtubeVideoId: { not: "" } }, { status: { in: ["uploading", "uploaded", "scheduled"] } }],
       },
     })

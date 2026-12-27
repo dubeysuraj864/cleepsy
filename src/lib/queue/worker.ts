@@ -4,7 +4,15 @@ import { prepareDatabase, prisma, resetDatabase } from "../db"
 import { refundUsage } from "../billing/plan"
 import { log } from "../log"
 import { runAnalyzeStyle } from "../styles/analyze"
-import { runCleanup, runImport, runProcess, runRender, runUpload, scanSchedules } from "../pipeline/jobs"
+import {
+  runCleanup,
+  runImport,
+  runInstagramUpload,
+  runProcess,
+  runRender,
+  runUpload,
+  scanSchedules,
+} from "../pipeline/jobs"
 import { youtubeApi } from "../youtube/google"
 import { recordHeartbeat } from "./heartbeat"
 import { claimNext, completeJob, failJob, recoverStaleJobs } from "./store"
@@ -24,6 +32,10 @@ async function dispatch(job: NonNullable<Awaited<ReturnType<typeof claimNext>>>)
   if (job.type === "upload_youtube") {
     if (!job.userId) throw new Error("Upload job has no owner.")
     return runUpload(prisma, job, await youtubeApi(prisma, job.userId))
+  }
+  if (job.type === "upload_instagram") {
+    if (!job.userId) throw new Error("Instagram upload job has no owner.")
+    return runInstagramUpload(prisma, job)
   }
   if (job.type === "cleanup") return runCleanup(prisma)
   if (job.type === "analyze_style") return runAnalyzeStyle(prisma, job)
